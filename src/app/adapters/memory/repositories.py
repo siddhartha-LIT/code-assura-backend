@@ -1,0 +1,202 @@
+from threading import RLock
+
+from app.domain.common.identifiers import EntityId
+from app.domain.pipelines.definitions import ResolvedPipelineDefinition
+from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
+from app.domain.projects.models import Project
+from app.domain.repositories.models import Repository
+from app.domain.runs.models import PipelineRun
+
+
+def _page[T](items: list[T], offset: int, limit: int) -> tuple[tuple[T, ...], int]:
+    return tuple(items[offset : offset + limit]), len(items)
+
+
+class InMemoryProjectRepository:
+    def __init__(self) -> None:
+        self._items: dict[EntityId, Project] = {}
+        self._lock = RLock()
+
+    def add(self, project: Project) -> None:
+        with self._lock:
+            self._items[project.id] = project
+
+    def get(self, project_id: EntityId) -> Project | None:
+        with self._lock:
+            return self._items.get(project_id)
+
+    def list(self, offset: int, limit: int) -> tuple[tuple[Project, ...], int]:
+        with self._lock:
+            return _page(list(self._items.values()), offset, limit)
+
+    def exists_name(self, name: str) -> bool:
+        normalized = name.strip().casefold()
+        with self._lock:
+            return any(
+                item.name.strip().casefold() == normalized
+                for item in self._items.values()
+            )
+
+
+class InMemoryRepositoryConnectionRepository:
+    def __init__(self) -> None:
+        self._items: dict[EntityId, Repository] = {}
+        self._lock = RLock()
+
+    def add(self, repository: Repository) -> None:
+        with self._lock:
+            self._items[repository.id] = repository
+
+    def get(self, repository_id: EntityId) -> Repository | None:
+        with self._lock:
+            return self._items.get(repository_id)
+
+    def list_by_project(
+        self, project_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[Repository, ...], int]:
+        with self._lock:
+            items = [
+                item for item in self._items.values() if item.project_id == project_id
+            ]
+            return _page(items, offset, limit)
+
+    def exists_external(
+        self, project_id: EntityId, provider: str, external_id: str
+    ) -> bool:
+        provider_key = provider.strip().casefold()
+        external_key = external_id.strip().casefold()
+        with self._lock:
+            return any(
+                item.project_id == project_id
+                and item.provider.strip().casefold() == provider_key
+                and item.external_id.strip().casefold() == external_key
+                for item in self._items.values()
+            )
+
+
+class InMemoryPipelineRepository:
+    def __init__(self) -> None:
+        self._items: dict[EntityId, Pipeline] = {}
+        self._lock = RLock()
+
+    def add(self, pipeline: Pipeline) -> None:
+        with self._lock:
+            self._items[pipeline.id] = pipeline
+
+    def replace(self, pipeline: Pipeline) -> None:
+        with self._lock:
+            self._items[pipeline.id] = pipeline
+
+    def get(self, pipeline_id: EntityId) -> Pipeline | None:
+        with self._lock:
+            return self._items.get(pipeline_id)
+
+    def list_by_repository(
+        self, repository_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[Pipeline, ...], int]:
+        with self._lock:
+            items = [
+                item
+                for item in self._items.values()
+                if item.repository_id == repository_id
+            ]
+            return _page(items, offset, limit)
+
+    def exists_name(self, repository_id: EntityId, name: str) -> bool:
+        normalized = name.strip().casefold()
+        with self._lock:
+            return any(
+                item.repository_id == repository_id
+                and item.name.strip().casefold() == normalized
+                for item in self._items.values()
+            )
+
+
+class InMemoryPipelineConfigRepository:
+    def __init__(self) -> None:
+        self._items: dict[EntityId, PipelineConfigVersion] = {}
+        self._lock = RLock()
+
+    def add(self, config: PipelineConfigVersion) -> None:
+        with self._lock:
+            self._items[config.id] = config
+
+    def get(self, config_id: EntityId) -> PipelineConfigVersion | None:
+        with self._lock:
+            return self._items.get(config_id)
+
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[PipelineConfigVersion, ...], int]:
+        with self._lock:
+            items = sorted(
+                (
+                    item
+                    for item in self._items.values()
+                    if item.pipeline_id == pipeline_id
+                ),
+                key=lambda item: item.version,
+                reverse=True,
+            )
+            return _page(list(items), offset, limit)
+
+    def next_version(self, pipeline_id: EntityId) -> int:
+        with self._lock:
+            versions = [
+                item.version
+                for item in self._items.values()
+                if item.pipeline_id == pipeline_id
+            ]
+            return max(versions, default=0) + 1
+
+    def exists_hash(self, pipeline_id: EntityId, content_hash: str) -> bool:
+        with self._lock:
+            return any(
+                item.pipeline_id == pipeline_id and item.content_hash == content_hash
+                for item in self._items.values()
+            )
+
+
+class InMemoryResolvedDefinitionRepository:
+    def __init__(self) -> None:
+        self._by_config: dict[EntityId, ResolvedPipelineDefinition] = {}
+        self._lock = RLock()
+
+    def add(self, definition: ResolvedPipelineDefinition) -> None:
+        with self._lock:
+            self._by_config[definition.config_version_id] = definition
+
+    def get_by_config_version(
+        self, config_version_id: EntityId
+    ) -> ResolvedPipelineDefinition | None:
+        with self._lock:
+            return self._by_config.get(config_version_id)
+
+
+class InMemoryPipelineRunRepository:
+    def __init__(self) -> None:
+        self._items: dict[EntityId, PipelineRun] = {}
+        self._lock = RLock()
+
+    def add(self, run: PipelineRun) -> None:
+        with self._lock:
+            self._items[run.id] = run
+
+    def get(self, run_id: EntityId) -> PipelineRun | None:
+        with self._lock:
+            return self._items.get(run_id)
+
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[PipelineRun, ...], int]:
+        with self._lock:
+            items = sorted(
+                (
+                    item
+                    for item in self._items.values()
+                    if item.pipeline_id == pipeline_id
+                ),
+                key=lambda item: item.created_at,
+                reverse=True,
+            )
+            return _page(list(items), offset, limit)
