@@ -163,6 +163,8 @@ class InMemoryResolvedDefinitionRepository:
         self._lock = RLock()
 
     def add(self, definition: ResolvedPipelineDefinition) -> None:
+        # Key definitions by immutable config version so every historical run
+        # resolves to the exact topology that was active when it was created.
         with self._lock:
             self._by_config[definition.config_version_id] = definition
 
@@ -179,6 +181,10 @@ class InMemoryPipelineRunRepository:
         self._lock = RLock()
 
     def add(self, run: PipelineRun) -> None:
+        with self._lock:
+            self._items[run.id] = run
+
+    def replace(self, run: PipelineRun) -> None:
         with self._lock:
             self._items[run.id] = run
 

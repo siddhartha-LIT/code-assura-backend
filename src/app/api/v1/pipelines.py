@@ -125,6 +125,7 @@ def get_config_version(
 def get_resolved_definition(
     config_version_id: UUID, container: Container
 ) -> ResolvedPipelineDefinitionResponse:
+    # Clients may inspect backend-derived topology but cannot author or mutate it.
     return resolved_definition(
         container.pipeline_configs.get_resolved_definition(config_version_id)
     )

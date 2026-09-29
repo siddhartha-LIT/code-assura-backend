@@ -14,10 +14,29 @@ class StepRun:
     stage_run_id: EntityId
     step_definition_id: str
     status: ExecutionStatus = ExecutionStatus.PENDING
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    exit_code: int | None = None
+    stdout: str = ""
+    stderr: str = ""
     id: EntityId = field(default_factory=new_entity_id)
 
     def __post_init__(self) -> None:
         require_text(self.step_definition_id, "step run definition id")
+        if (
+            self.started_at is not None
+            and self.finished_at is not None
+            and self.finished_at < self.started_at
+        ):
+            raise DomainValidationError(
+                "step run finished_at must not be before started_at"
+            )
+
+    @property
+    def duration_seconds(self) -> float | None:
+        if self.started_at is None or self.finished_at is None:
+            return None
+        return (self.finished_at - self.started_at).total_seconds()
 
 
 @dataclass(frozen=True, slots=True)

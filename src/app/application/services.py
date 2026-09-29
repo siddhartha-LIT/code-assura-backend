@@ -11,6 +11,7 @@ from app.application.errors import (
 )
 from app.application.ports import (
     PipelineConfigRepositoryPort,
+    PipelineDefinitionResolverPort,
     PipelineRepositoryPort,
     PipelineRunRepositoryPort,
     ProjectRepositoryPort,
@@ -133,16 +134,20 @@ class PipelineService:
         return self._pipelines.list_by_repository(repository_id, offset, limit)
 
 
+# Publishes immutable configuration snapshots and resolves their executable
+# topology before allowing a pipeline to reference them as current.
 class PipelineConfigService:
     def __init__(
         self,
         configs: PipelineConfigRepositoryPort,
         definitions: ResolvedDefinitionRepositoryPort,
         pipelines: PipelineRepositoryPort,
+        resolver: PipelineDefinitionResolverPort,
     ) -> None:
         self._configs = configs
         self._definitions = definitions
         self._pipelines = pipelines
+        self._resolver = resolver
 
     def publish(
         self,
@@ -156,7 +161,7 @@ class PipelineConfigService:
             raise EntityNotFoundError("pipeline", pipeline_id)
         if definition_mode is not PipelineDefinitionMode.STANDARD_TEMPLATE:
             raise UnsupportedOperationError(
-                "Advanced DevOps YAML is not available in Task 2"
+                "Advanced DevOps YAML is not supported"
             )
         canonical = json.dumps(
             configuration, sort_keys=True, separators=(",", ":"), ensure_ascii=False
@@ -172,7 +177,15 @@ class PipelineConfigService:
             content_hash=content_hash,
             schema_version=schema_version,
         )
+
+        # Resolve before storing or activating the config. Invalid structure
+        # therefore cannot become the pipeline's current configuration.
+        resolved = self._resolver.resolve(config)
+
+        # Store both immutable records only after full structural and DAG
+        # validation succeeds; make the config active as the final operation.
         self._configs.add(config)
+        self._definitions.add(resolved)
         self._pipelines.replace(
             replace(pipeline, current_config_version_id=config.id)
         )
@@ -204,6 +217,7 @@ class PipelineConfigService:
         self, config_version_id: EntityId
     ) -> ResolvedPipelineDefinition:
         self.get(config_version_id)
+        # Resolved definitions are backend-derived and read-only to API clients.
         definition = self._definitions.get_by_config_version(config_version_id)
         if definition is None:
             raise EntityNotFoundError(
@@ -212,6 +226,8 @@ class PipelineConfigService:
         return definition
 
 
+# Materializes runtime entities from an already resolved immutable definition.
+# This service deliberately does not invoke the execution engine.
 class PipelineRunService:
     def __init__(
         self,
@@ -234,6 +250,8 @@ class PipelineRunService:
         trigger_type: str | None = None,
         triggered_by: str | None = None,
     ) -> PipelineRun:
+        # Run creation materializes PENDING runtime state only. Command
+        # execution starts separately through POST /runs/{run_id}/execute.
         pipeline = self._pipelines.get(pipeline_id)
         if pipeline is None:
             raise EntityNotFoundError("pipeline", pipeline_id)

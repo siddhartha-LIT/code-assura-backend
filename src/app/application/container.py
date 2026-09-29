@@ -1,5 +1,7 @@
 from dataclasses import dataclass
+from pathlib import Path
 
+from app.adapters.execution import LocalProcessExecutor, LocalRunWorkspace
 from app.adapters.memory.repositories import (
     InMemoryPipelineConfigRepository,
     InMemoryPipelineRepository,
@@ -15,6 +17,8 @@ from app.application.services import (
     ProjectService,
     RepositoryConnectionService,
 )
+from app.application.execution import PipelineExecutionEngine, PipelineExecutionService
+from app.application.resolvers import StandardTemplateResolver
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +28,7 @@ class ApplicationContainer:
     pipelines: PipelineService
     pipeline_configs: PipelineConfigService
     pipeline_runs: PipelineRunService
+    pipeline_execution: PipelineExecutionService | None = None
 
 
 def build_development_container() -> ApplicationContainer:
@@ -38,6 +43,18 @@ def build_development_container() -> ApplicationContainer:
         projects=ProjectService(projects),
         repositories=RepositoryConnectionService(repositories, projects),
         pipelines=PipelineService(pipelines, repositories),
-        pipeline_configs=PipelineConfigService(configs, definitions, pipelines),
+        pipeline_configs=PipelineConfigService(
+            configs,
+            definitions,
+            pipelines,
+            StandardTemplateResolver(),
+        ),
         pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
+        pipeline_execution=PipelineExecutionService(
+            runs,
+            PipelineExecutionEngine(
+                LocalProcessExecutor(),
+                LocalRunWorkspace(Path(".pipeline-workspaces")),
+            ),
+        ),
     )

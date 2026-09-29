@@ -1,11 +1,15 @@
-from typing import Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
 
 from app.domain.common.identifiers import EntityId
-from app.domain.pipelines.definitions import ResolvedPipelineDefinition
+from app.domain.pipelines.definitions import ControlledCommand, ResolvedPipelineDefinition
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
 from app.domain.projects.models import Project
 from app.domain.repositories.models import Repository
 from app.domain.runs.models import PipelineRun
+
+if TYPE_CHECKING:
+    from app.application.execution import CommandExecutionResult
 
 
 class ProjectRepositoryPort(Protocol):
@@ -53,9 +57,26 @@ class ResolvedDefinitionRepositoryPort(Protocol):
     ) -> ResolvedPipelineDefinition | None: ...
 
 
+class PipelineDefinitionResolverPort(Protocol):
+    def resolve(
+        self, config: PipelineConfigVersion
+    ) -> ResolvedPipelineDefinition: ...
+
+
 class PipelineRunRepositoryPort(Protocol):
     def add(self, run: PipelineRun) -> None: ...
+    def replace(self, run: PipelineRun) -> None: ...
     def get(self, run_id: EntityId) -> PipelineRun | None: ...
     def list_by_pipeline(
         self, pipeline_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[PipelineRun, ...], int]: ...
+
+
+class CommandExecutorPort(Protocol):
+    async def execute(
+        self, command: ControlledCommand, workspace: Path
+    ) -> "CommandExecutionResult": ...
+
+
+class RunWorkspacePort(Protocol):
+    def prepare(self, run_id: EntityId) -> Path: ...

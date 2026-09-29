@@ -174,6 +174,11 @@ def _run_counters(run: PipelineRun) -> RunCountersResponse:
 def _step_run(
     step_run: StepRun, step_definition: StepDefinition
 ) -> StepRunResponse:
+    command = (
+        step_definition.operation
+        if isinstance(step_definition.operation, ControlledCommand)
+        else None
+    )
     return StepRunResponse(
         id=step_run.id,
         stage_run_id=step_run.stage_run_id,
@@ -182,6 +187,15 @@ def _step_run(
         order=step_definition.order,
         depends_on=list(step_definition.depends_on),
         status=step_run.status,
+        command=list(command.argv) if command else None,
+        working_directory=command.working_directory if command else None,
+        timeout_seconds=command.timeout_seconds if command else None,
+        started_at=step_run.started_at,
+        finished_at=step_run.finished_at,
+        duration_seconds=step_run.duration_seconds,
+        exit_code=step_run.exit_code,
+        stdout=step_run.stdout,
+        stderr=step_run.stderr,
     )
 
 

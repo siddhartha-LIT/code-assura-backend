@@ -49,6 +49,15 @@ class StepRunResponse(BaseModel):
     order: int
     depends_on: list[str]
     status: ExecutionStatus
+    command: list[str] | None
+    working_directory: str | None
+    timeout_seconds: int | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    duration_seconds: float | None
+    exit_code: int | None
+    stdout: str
+    stderr: str
 
 
 class StageRunSummaryResponse(BaseModel):

@@ -72,6 +72,19 @@ def get_pipeline_run(run_id: UUID, container: Container) -> PipelineRunDetailRes
     return pipeline_run_detail(container.pipeline_runs.get(run_id))
 
 
+@router.post("/runs/{run_id}/execute", response_model=PipelineRunDetailResponse)
+async def execute_pipeline_run(
+    run_id: UUID, container: Container
+) -> PipelineRunDetailResponse:
+    # Task 3 owns command execution; config publication only prepares the
+    # immutable definition consumed here.
+    if container.pipeline_execution is None:
+        from app.application.errors import OperationNotReadyError
+
+        raise OperationNotReadyError("pipeline execution service is not configured")
+    return pipeline_run_detail(await container.pipeline_execution.execute(run_id))
+
+
 @router.get(
     "/runs/{run_id}/stages",
     response_model=PageResponse[StageRunSummaryResponse],
