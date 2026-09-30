@@ -1,4 +1,5 @@
 from threading import RLock
+from typing import TypeVar
 
 from app.domain.common.identifiers import EntityId
 from app.domain.pipelines.definitions import ResolvedPipelineDefinition
@@ -7,8 +8,10 @@ from app.domain.projects.models import Project
 from app.domain.repositories.models import Repository
 from app.domain.runs.models import PipelineRun
 
+T = TypeVar("T")
 
-def _page[T](items: list[T], offset: int, limit: int) -> tuple[tuple[T, ...], int]:
+
+def _page(items: list[T], offset: int, limit: int) -> tuple[tuple[T, ...], int]:
     return tuple(items[offset : offset + limit]), len(items)
 
 

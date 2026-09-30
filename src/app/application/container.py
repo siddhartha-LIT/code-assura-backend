@@ -58,3 +58,39 @@ def build_development_container() -> ApplicationContainer:
             ),
         ),
     )
+
+
+def build_production_container() -> ApplicationContainer:
+    """Wire database adapters explicitly for production use."""
+    from app.adapters.database.database import SessionLocal
+    from app.adapters.database.sql_projects import SqlProjectRepository
+    from app.adapters.database.sql_repositories import SqlRepositoryConnectionRepository
+    from app.adapters.database.sql_pipelines import SqlPipelineRepository, SqlPipelineConfigRepository, SqlResolvedDefinitionRepository
+    from app.adapters.database.sql_runs import SqlPipelineRunRepository
+
+    projects = SqlProjectRepository(SessionLocal)
+    repositories = SqlRepositoryConnectionRepository(SessionLocal)
+    pipelines = SqlPipelineRepository(SessionLocal)
+    configs = SqlPipelineConfigRepository(SessionLocal)
+    definitions = SqlResolvedDefinitionRepository(SessionLocal)
+    runs = SqlPipelineRunRepository(SessionLocal)
+
+    return ApplicationContainer(
+        projects=ProjectService(projects),
+        repositories=RepositoryConnectionService(repositories, projects),
+        pipelines=PipelineService(pipelines, repositories),
+        pipeline_configs=PipelineConfigService(
+            configs,
+            definitions,
+            pipelines,
+            StandardTemplateResolver(),
+        ),
+        pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
+        pipeline_execution=PipelineExecutionService(
+            runs,
+            PipelineExecutionEngine(
+                LocalProcessExecutor(),
+                LocalRunWorkspace(Path(".pipeline-workspaces")),
+            ),
+        ),
+    )

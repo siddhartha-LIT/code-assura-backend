@@ -1,0 +1,43 @@
+version: '3.8'
+
+services:
+  # OLTP Database - PostgreSQL
+  oltp-db:
+    image: postgres:15
+    container_name: devsecops-oltp
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: devsecops_oltp
+    ports:
+      - "5432:5432"
+    volumes:
+      - oltp_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d devsecops_oltp"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # OLAP Database - ClickHouse
+  olap-db:
+    image: clickhouse/clickhouse-server
+    container_name: devsecops-olap
+    environment:
+      CLICKHOUSE_DB: devsecops_olap
+      CLICKHOUSE_USER: admin
+      CLICKHOUSE_PASSWORD: password
+    ports:
+      - "8123:8123" # HTTP port
+      - "9000:9000" # Native client port
+    volumes:
+      - olap_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "localhost:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  oltp_data:
+  olap_data:

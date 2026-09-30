@@ -1,5 +1,9 @@
 fastapi==0.136.1
 uvicorn==0.47.0
 pydantic==2.13.2
+sqlalchemy==2.0.49
+alembic==1.18.4
 pytest==9.1.1
 httpx==0.28.1
+psycopg2-binary==2.9.9
+clickhouse-connect==0.8.20
