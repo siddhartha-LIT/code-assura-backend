@@ -1,4 +1,9 @@
 from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy import MetaData
+from app.config import settings
+
+# Use 'oltp' schema for Postgres, but keep it None for SQLite tests to avoid errors
+schema_name = "oltp" if settings.database_url.startswith("postgresql") else None
 
 class Base(DeclarativeBase):
-    pass
+    metadata = MetaData(schema=schema_name)

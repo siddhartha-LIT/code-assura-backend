@@ -34,6 +34,8 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_schemas=True,
+        version_table_schema=target_metadata.schema if target_metadata.schema else None,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -50,6 +52,8 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            include_schemas=True,
+            version_table_schema=target_metadata.schema if target_metadata.schema else None,
         )
         with context.begin_transaction():
             context.run_migrations()
