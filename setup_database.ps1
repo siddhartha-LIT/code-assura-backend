@@ -40,18 +40,23 @@ Write-Host "Database containers are up and healthy!" -ForegroundColor Green
 Write-Host "Installing Python dependencies (including psycopg2 for PostgreSQL)..." -ForegroundColor Cyan
 pip install -r requirements.txt
 
+if (-not (Test-Path -Path ".env")) {
+    Write-Host "Creating .env file from .env.example..." -ForegroundColor Cyan
+    Copy-Item -Path ".env.example" -Destination ".env"
+}
+
 Write-Host "Applying OLTP schema migrations via Alembic..." -ForegroundColor Cyan
-# Set the environment variable for Alembic to use the PostgreSQL OLTP database
-$env:DATABASE_URL = "postgresql://admin:password@localhost:5432/devsecops_oltp"
 alembic upgrade head
+
+Write-Host "Applying OLAP schema to ClickHouse..." -ForegroundColor Cyan
+python setup_olap.py
 
 Write-Host "========================================================" -ForegroundColor Green
 Write-Host "Setup Complete!" -ForegroundColor Green
 Write-Host "OLTP Database (PostgreSQL) running on localhost:5432"
 Write-Host "OLAP Database (ClickHouse) running on localhost:8123 (HTTP) / 9000 (Native)"
 Write-Host ""
-Write-Host "To run the application with the OLTP database, set the environment variable:"
-Write-Host "`$env:DATABASE_URL=`"postgresql://admin:password@localhost:5432/devsecops_oltp`""
-Write-Host "`$env:USE_DATABASE=`"true`""
+Write-Host "The application will automatically use the credentials from your .env file."
+Write-Host "To start the application, run:"
 Write-Host "uvicorn app.main:app --reload"
 Write-Host "========================================================" -ForegroundColor Green

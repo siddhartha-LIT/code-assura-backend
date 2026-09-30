@@ -25,7 +25,7 @@ from app.domain.pipelines.models import (
     PipelineConfigVersion,
     PipelineDefinitionMode,
 )
-from app.domain.projects.models import Project
+from app.domain.projects.models import Project, ProjectStatus
 from app.domain.repositories.models import Repository
 from app.domain.runs.models import PipelineRun, StageRun, StepRun
 
@@ -50,31 +50,39 @@ class ProjectService:
     def list(self, offset: int, limit: int) -> tuple[tuple[Project, ...], int]:
         return self._projects.list(offset, limit)
 
+    def update_status(self, project_id: EntityId, status: ProjectStatus) -> None:
+        """Update the project status (called after pipeline runs complete)."""
+        project = self._projects.get(project_id)
+        if project is None:
+            raise EntityNotFoundError("project", project_id)
+        self._projects.update_status(project_id, status)
+
+
 
 class RepositoryConnectionService:
     def __init__(
         self,
         repositories: RepositoryConnectionRepositoryPort,
-        projects: ProjectRepositoryPort,
+        pipelines: PipelineRepositoryPort,
     ) -> None:
         self._repositories = repositories
-        self._projects = projects
+        self._pipelines = pipelines
 
     def create(
         self,
-        project_id: EntityId,
+        pipeline_id: EntityId,
         provider: str,
         external_id: str,
         full_name: str,
         default_branch: str,
         repository_url: str | None = None,
     ) -> Repository:
-        if self._projects.get(project_id) is None:
-            raise EntityNotFoundError("project", project_id)
-        if self._repositories.exists_external(project_id, provider, external_id):
-            raise ConflictError("repository connection already exists for this project")
+        if self._pipelines.get(pipeline_id) is None:
+            raise EntityNotFoundError("pipeline", pipeline_id)
+        if self._repositories.exists_external(pipeline_id, provider, external_id):
+            raise ConflictError("repository connection already exists for this pipeline")
         repository = Repository(
-            project_id=project_id,
+            pipeline_id=pipeline_id,
             provider=provider,
             external_id=external_id,
             full_name=full_name,
@@ -91,31 +99,31 @@ class RepositoryConnectionService:
         return repository
 
     def list(
-        self, project_id: EntityId, offset: int, limit: int
+        self, pipeline_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[Repository, ...], int]:
-        if self._projects.get(project_id) is None:
-            raise EntityNotFoundError("project", project_id)
-        return self._repositories.list_by_project(project_id, offset, limit)
+        if self._pipelines.get(pipeline_id) is None:
+            raise EntityNotFoundError("pipeline", pipeline_id)
+        return self._repositories.list_by_pipeline(pipeline_id, offset, limit)
 
 
 class PipelineService:
     def __init__(
         self,
         pipelines: PipelineRepositoryPort,
-        repositories: RepositoryConnectionRepositoryPort,
+        projects: ProjectRepositoryPort,
     ) -> None:
         self._pipelines = pipelines
-        self._repositories = repositories
+        self._projects = projects
 
     def create(
-        self, repository_id: EntityId, name: str, description: str = ""
+        self, project_id: EntityId, name: str, description: str = ""
     ) -> Pipeline:
-        if self._repositories.get(repository_id) is None:
-            raise EntityNotFoundError("repository", repository_id)
-        if self._pipelines.exists_name(repository_id, name):
+        if self._projects.get(project_id) is None:
+            raise EntityNotFoundError("project", project_id)
+        if self._pipelines.exists_name(project_id, name):
             raise ConflictError(f"pipeline name already exists: {name}")
         pipeline = Pipeline(
-            repository_id=repository_id, name=name, description=description
+            project_id=project_id, name=name, description=description
         )
         self._pipelines.add(pipeline)
         return pipeline
@@ -127,11 +135,11 @@ class PipelineService:
         return pipeline
 
     def list(
-        self, repository_id: EntityId, offset: int, limit: int
+        self, project_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[Pipeline, ...], int]:
-        if self._repositories.get(repository_id) is None:
-            raise EntityNotFoundError("repository", repository_id)
-        return self._pipelines.list_by_repository(repository_id, offset, limit)
+        if self._projects.get(project_id) is None:
+            raise EntityNotFoundError("project", project_id)
+        return self._pipelines.list_by_project(project_id, offset, limit)
 
 
 # Publishes immutable configuration snapshots and resolves their executable

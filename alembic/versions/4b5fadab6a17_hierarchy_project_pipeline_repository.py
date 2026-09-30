@@ -1,8 +1,8 @@
-"""Initial schema
+"""hierarchy project pipeline repository
 
-Revision ID: 2a5d97391190
+Revision ID: 4b5fadab6a17
 Revises: 
-Create Date: 2026-09-30 11:46:07.255521
+Create Date: 2026-09-30 14:46:12.528780
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = '2a5d97391190'
+revision: str = '4b5fadab6a17'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -26,30 +26,20 @@ def upgrade() -> None:
     sa.Column('name', sa.String(length=255), nullable=False),
     sa.Column('description', sa.Text(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.PrimaryKeyConstraint('id')
-    )
-    op.create_table('repositories',
-    sa.Column('id', sa.String(length=36), nullable=False),
-    sa.Column('project_id', sa.String(length=36), nullable=False),
-    sa.Column('provider', sa.String(length=100), nullable=False),
-    sa.Column('external_id', sa.String(length=255), nullable=False),
-    sa.Column('full_name', sa.String(length=255), nullable=False),
-    sa.Column('default_branch', sa.String(length=100), nullable=False),
-    sa.Column('repository_url', sa.String(length=1024), nullable=True),
-    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.ForeignKeyConstraint(['project_id'], ['projects.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.PrimaryKeyConstraint('id'),
+    schema='oltp'
     )
     op.create_table('pipelines',
     sa.Column('id', sa.String(length=36), nullable=False),
-    sa.Column('repository_id', sa.String(length=36), nullable=False),
+    sa.Column('project_id', sa.String(length=36), nullable=False),
     sa.Column('name', sa.String(length=255), nullable=False),
     sa.Column('description', sa.Text(), nullable=False),
     sa.Column('current_config_version_id', sa.String(length=36), nullable=True),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.ForeignKeyConstraint(['current_config_version_id'], ['pipeline_config_versions.id'], use_alter=True),
-    sa.ForeignKeyConstraint(['repository_id'], ['repositories.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['current_config_version_id'], ['oltp.pipeline_config_versions.id'], use_alter=True),
+    sa.ForeignKeyConstraint(['project_id'], ['oltp.projects.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema='oltp'
     )
     op.create_table('pipeline_config_versions',
     sa.Column('id', sa.String(length=36), nullable=False),
@@ -60,8 +50,22 @@ def upgrade() -> None:
     sa.Column('content_hash', sa.String(length=255), nullable=False),
     sa.Column('schema_version', sa.String(length=50), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.ForeignKeyConstraint(['pipeline_id'], ['pipelines.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['pipeline_id'], ['oltp.pipelines.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema='oltp'
+    )
+    op.create_table('repositories',
+    sa.Column('id', sa.String(length=36), nullable=False),
+    sa.Column('pipeline_id', sa.String(length=36), nullable=False),
+    sa.Column('provider', sa.String(length=100), nullable=False),
+    sa.Column('external_id', sa.String(length=255), nullable=False),
+    sa.Column('full_name', sa.String(length=255), nullable=False),
+    sa.Column('default_branch', sa.String(length=100), nullable=False),
+    sa.Column('repository_url', sa.String(length=1024), nullable=True),
+    sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
+    sa.ForeignKeyConstraint(['pipeline_id'], ['oltp.pipelines.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema='oltp'
     )
     op.create_table('pipeline_runs',
     sa.Column('id', sa.String(length=36), nullable=False),
@@ -73,25 +77,28 @@ def upgrade() -> None:
     sa.Column('triggered_by', sa.String(length=255), nullable=True),
     sa.Column('status', sa.String(length=50), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.ForeignKeyConstraint(['config_version_id'], ['pipeline_config_versions.id'], ),
-    sa.ForeignKeyConstraint(['pipeline_id'], ['pipelines.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['config_version_id'], ['oltp.pipeline_config_versions.id'], ),
+    sa.ForeignKeyConstraint(['pipeline_id'], ['oltp.pipelines.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema='oltp'
     )
     op.create_table('resolved_definitions',
     sa.Column('id', sa.String(length=36), nullable=False),
     sa.Column('config_version_id', sa.String(length=36), nullable=False),
     sa.Column('resolved_yaml', sa.Text(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), nullable=False),
-    sa.ForeignKeyConstraint(['config_version_id'], ['pipeline_config_versions.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['config_version_id'], ['oltp.pipeline_config_versions.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema='oltp'
     )
     op.create_table('stage_runs',
     sa.Column('id', sa.String(length=36), nullable=False),
     sa.Column('pipeline_run_id', sa.String(length=36), nullable=False),
     sa.Column('stage_definition_id', sa.String(length=255), nullable=False),
     sa.Column('status', sa.String(length=50), nullable=False),
-    sa.ForeignKeyConstraint(['pipeline_run_id'], ['pipeline_runs.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['pipeline_run_id'], ['oltp.pipeline_runs.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema='oltp'
     )
     op.create_table('step_runs',
     sa.Column('id', sa.String(length=36), nullable=False),
@@ -103,8 +110,9 @@ def upgrade() -> None:
     sa.Column('exit_code', sa.Integer(), nullable=True),
     sa.Column('stdout', sa.Text(), nullable=False),
     sa.Column('stderr', sa.Text(), nullable=False),
-    sa.ForeignKeyConstraint(['stage_run_id'], ['stage_runs.id'], ),
-    sa.PrimaryKeyConstraint('id')
+    sa.ForeignKeyConstraint(['stage_run_id'], ['oltp.stage_runs.id'], ),
+    sa.PrimaryKeyConstraint('id'),
+    schema='oltp'
     )
     # ### end Alembic commands ###
 
@@ -112,12 +120,12 @@ def upgrade() -> None:
 def downgrade() -> None:
     """Downgrade schema."""
     # ### commands auto generated by Alembic - please adjust! ###
-    op.drop_table('step_runs')
-    op.drop_table('stage_runs')
-    op.drop_table('resolved_definitions')
-    op.drop_table('pipeline_runs')
-    op.drop_table('pipeline_config_versions')
-    op.drop_table('pipelines')
-    op.drop_table('repositories')
-    op.drop_table('projects')
+    op.drop_table('step_runs', schema='oltp')
+    op.drop_table('stage_runs', schema='oltp')
+    op.drop_table('resolved_definitions', schema='oltp')
+    op.drop_table('pipeline_runs', schema='oltp')
+    op.drop_table('repositories', schema='oltp')
+    op.drop_table('pipeline_config_versions', schema='oltp')
+    op.drop_table('pipelines', schema='oltp')
+    op.drop_table('projects', schema='oltp')
     # ### end Alembic commands ###

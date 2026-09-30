@@ -29,7 +29,7 @@ from app.adapters.database.pipelines import (
 def _pipeline_to_domain(row: PipelineModel) -> Pipeline:
     return Pipeline(
         id=EntityId(row.id),
-        repository_id=EntityId(row.repository_id),
+        project_id=EntityId(row.project_id),
         name=row.name,
         description=row.description,
         current_config_version_id=(
@@ -44,7 +44,7 @@ def _pipeline_to_domain(row: PipelineModel) -> Pipeline:
 def _pipeline_to_row(pipeline: Pipeline) -> PipelineModel:
     return PipelineModel(
         id=str(pipeline.id),
-        repository_id=str(pipeline.repository_id),
+        project_id=str(pipeline.project_id),
         name=pipeline.name,
         description=pipeline.description,
         current_config_version_id=(
@@ -80,22 +80,22 @@ class SqlPipelineRepository:
         row = self._session.get(PipelineModel, str(pipeline_id))
         return _pipeline_to_domain(row) if row else None
 
-    def list_by_repository(
-        self, repository_id: EntityId, offset: int, limit: int
+    def list_by_project(
+        self, project_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[Pipeline, ...], int]:
         query = self._session.query(PipelineModel).filter(
-            PipelineModel.repository_id == str(repository_id)
+            PipelineModel.project_id == str(project_id)
         )
         total = query.count()
         rows = query.offset(offset).limit(limit).all()
         return tuple(_pipeline_to_domain(r) for r in rows), total
 
-    def exists_name(self, repository_id: EntityId, name: str) -> bool:
+    def exists_name(self, project_id: EntityId, name: str) -> bool:
         normalized = name.strip().lower()
         return (
             self._session.query(PipelineModel)
             .filter(
-                PipelineModel.repository_id == str(repository_id),
+                PipelineModel.project_id == str(project_id),
                 PipelineModel.name.ilike(normalized),
             )
             .first()

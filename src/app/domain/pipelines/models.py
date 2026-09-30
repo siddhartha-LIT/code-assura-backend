@@ -14,7 +14,7 @@ class PipelineDefinitionMode(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class Pipeline:
-    repository_id: EntityId
+    project_id: EntityId
     name: str
     description: str = ""
     current_config_version_id: EntityId | None = None

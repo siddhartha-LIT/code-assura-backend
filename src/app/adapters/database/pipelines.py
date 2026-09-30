@@ -7,7 +7,7 @@ from .base import Base
 class PipelineModel(Base):
     __tablename__ = "pipelines"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    repository_id: Mapped[str] = mapped_column(String(36), ForeignKey("repositories.id"), nullable=False)
+    project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id"), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     current_config_version_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("pipeline_config_versions.id", use_alter=True), nullable=True)

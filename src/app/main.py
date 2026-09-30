@@ -8,13 +8,14 @@ from app.application.container import (
     build_development_container,
     build_production_container
 )
+from app.config import settings
 
 
 def create_app(container: ApplicationContainer | None = None) -> FastAPI:
     application = FastAPI(title="SDLC Backend", version="0.1.0")
     
     if container is None:
-        if os.getenv("USE_DATABASE", "false").lower() == "true":
+        if settings.use_database:
             container = build_production_container()
         else:
             container = build_development_container()
@@ -26,7 +27,7 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
     @application.middleware("http")
     async def remove_session(request: Request, call_next):
         response = await call_next(request)
-        if os.getenv("USE_DATABASE", "false").lower() == "true":
+        if settings.use_database:
             from app.adapters.database.database import SessionLocal
             SessionLocal.remove()
         return response

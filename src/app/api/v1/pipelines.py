@@ -27,18 +27,18 @@ Container = Annotated[ApplicationContainer, Depends(get_container)]
 
 
 @router.post(
-    "/repositories/{repository_id}/pipelines",
+    "/projects/{project_id}/pipelines",
     response_model=PipelineDetailResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def create_pipeline(
-    repository_id: UUID,
+    project_id: UUID,
     payload: PipelineCreateRequest,
     container: Container,
 ) -> PipelineDetailResponse:
     return pipeline_detail(
         container.pipelines.create(
-            repository_id=repository_id,
+            project_id=project_id,
             name=payload.name,
             description=payload.description,
         )
@@ -46,16 +46,16 @@ def create_pipeline(
 
 
 @router.get(
-    "/repositories/{repository_id}/pipelines",
+    "/projects/{project_id}/pipelines",
     response_model=PageResponse[PipelineSummaryResponse],
 )
 def list_pipelines(
-    repository_id: UUID,
+    project_id: UUID,
     container: Container,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> PageResponse[PipelineSummaryResponse]:
-    items, total = container.pipelines.list(repository_id, offset, limit)
+    items, total = container.pipelines.list(project_id, offset, limit)
     return PageResponse(
         items=[pipeline_summary(item) for item in items],
         offset=offset,

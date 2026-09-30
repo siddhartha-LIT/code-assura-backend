@@ -33,6 +33,9 @@ echo -e "\033[0;36mApplying OLTP schema migrations via Alembic...\033[0m"
 export DATABASE_URL="postgresql://admin:password@localhost:5432/devsecops_oltp"
 alembic upgrade head
 
+echo -e "\033[0;36mApplying OLAP schema to ClickHouse...\033[0m"
+python setup_olap.py
+
 echo -e "\033[0;32m========================================================\033[0m"
 echo -e "\033[0;32mSetup Complete!\033[0m"
 echo "OLTP Database (PostgreSQL) running on localhost:5432"

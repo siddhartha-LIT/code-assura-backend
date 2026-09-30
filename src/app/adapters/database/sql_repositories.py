@@ -9,7 +9,7 @@ from app.adapters.database.repositories import RepositoryModel
 def _to_domain(row: RepositoryModel) -> Repository:
     return Repository(
         id=EntityId(row.id),
-        project_id=EntityId(row.project_id),
+        pipeline_id=EntityId(row.pipeline_id),
         provider=row.provider,
         external_id=row.external_id,
         full_name=row.full_name,
@@ -22,7 +22,7 @@ def _to_domain(row: RepositoryModel) -> Repository:
 def _to_row(repo: Repository) -> RepositoryModel:
     return RepositoryModel(
         id=str(repo.id),
-        project_id=str(repo.project_id),
+        pipeline_id=str(repo.pipeline_id),
         provider=repo.provider,
         external_id=repo.external_id,
         full_name=repo.full_name,
@@ -44,23 +44,23 @@ class SqlRepositoryConnectionRepository:
         row = self._session.get(RepositoryModel, str(repository_id))
         return _to_domain(row) if row else None
 
-    def list_by_project(
-        self, project_id: EntityId, offset: int, limit: int
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[Repository, ...], int]:
         query = self._session.query(RepositoryModel).filter(
-            RepositoryModel.project_id == str(project_id)
+            RepositoryModel.pipeline_id == str(pipeline_id)
         )
         total = query.count()
         rows = query.offset(offset).limit(limit).all()
         return tuple(_to_domain(r) for r in rows), total
 
     def exists_external(
-        self, project_id: EntityId, provider: str, external_id: str
+        self, pipeline_id: EntityId, provider: str, external_id: str
     ) -> bool:
         return (
             self._session.query(RepositoryModel)
             .filter(
-                RepositoryModel.project_id == str(project_id),
+                RepositoryModel.pipeline_id == str(pipeline_id),
                 RepositoryModel.provider.ilike(provider.strip()),
                 RepositoryModel.external_id.ilike(external_id.strip()),
             )

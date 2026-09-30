@@ -1,10 +1,11 @@
+from dataclasses import replace
 from threading import RLock
 from typing import TypeVar
 
 from app.domain.common.identifiers import EntityId
 from app.domain.pipelines.definitions import ResolvedPipelineDefinition
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
-from app.domain.projects.models import Project
+from app.domain.projects.models import Project, ProjectStatus
 from app.domain.repositories.models import Repository
 from app.domain.runs.models import PipelineRun
 
@@ -40,6 +41,13 @@ class InMemoryProjectRepository:
                 for item in self._items.values()
             )
 
+    def update_status(self, project_id: EntityId, status: ProjectStatus) -> None:
+        with self._lock:
+            project = self._items.get(project_id)
+            if project:
+                self._items[project_id] = replace(project, status=status)
+
+
 
 class InMemoryRepositoryConnectionRepository:
     def __init__(self) -> None:
@@ -54,23 +62,23 @@ class InMemoryRepositoryConnectionRepository:
         with self._lock:
             return self._items.get(repository_id)
 
-    def list_by_project(
-        self, project_id: EntityId, offset: int, limit: int
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[Repository, ...], int]:
         with self._lock:
             items = [
-                item for item in self._items.values() if item.project_id == project_id
+                item for item in self._items.values() if item.pipeline_id == pipeline_id
             ]
             return _page(items, offset, limit)
 
     def exists_external(
-        self, project_id: EntityId, provider: str, external_id: str
+        self, pipeline_id: EntityId, provider: str, external_id: str
     ) -> bool:
         provider_key = provider.strip().casefold()
         external_key = external_id.strip().casefold()
         with self._lock:
             return any(
-                item.project_id == project_id
+                item.pipeline_id == pipeline_id
                 and item.provider.strip().casefold() == provider_key
                 and item.external_id.strip().casefold() == external_key
                 for item in self._items.values()
@@ -94,22 +102,22 @@ class InMemoryPipelineRepository:
         with self._lock:
             return self._items.get(pipeline_id)
 
-    def list_by_repository(
-        self, repository_id: EntityId, offset: int, limit: int
+    def list_by_project(
+        self, project_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[Pipeline, ...], int]:
         with self._lock:
             items = [
                 item
                 for item in self._items.values()
-                if item.repository_id == repository_id
+                if item.project_id == project_id
             ]
             return _page(items, offset, limit)
 
-    def exists_name(self, repository_id: EntityId, name: str) -> bool:
+    def exists_name(self, project_id: EntityId, name: str) -> bool:
         normalized = name.strip().casefold()
         with self._lock:
             return any(
-                item.repository_id == repository_id
+                item.project_id == project_id
                 and item.name.strip().casefold() == normalized
                 for item in self._items.values()
             )

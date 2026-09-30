@@ -1,27 +1,36 @@
-# API Integration Guide: Projects & Pipelines
+# API Integration Guide: Projects, Pipelines & Repositories
 
-This document provides the necessary details for frontend developers to integrate the Project Creation and Pipeline Creation APIs from the DevSecOps Backend.
+This document provides the necessary details for frontend developers to integrate the step-by-step creation flow for Projects, Pipelines, and Repositories in the DevSecOps Backend.
+
+## Hierarchy
+
+```
+Project → Pipeline → Repository
+```
+
+A **Project** contains **Pipelines**, and each **Pipeline** contains **Repositories**.
+
+In your wizard-like interface, you will call these three endpoints sequentially:
+1. Create the Project
+2. Create the Pipeline (linked to the Project)
+3. Create the Repository (linked to the Pipeline)
 
 All endpoints are relative to the base URL of your API (e.g., `http://localhost:8000/v1`).
 
 ---
 
-## 1. Project Creation API
+## Step 1. Create Project
 
-Creates a new project in the system.
+- **Endpoint:** `POST /projects`
+- **Status Code:** `201 Created`
 
-- **Endpoint:** `/projects`
-- **Method:** `POST`
-- **Success Status Code:** `201 Created`
+### Request
 
-### Request Payload (`ProjectCreateRequest`)
-
-| Field | Type | Description | Constraints |
+| Field | Type | Required | Constraints |
 | :--- | :--- | :--- | :--- |
-| `name` | `string` | The name of the project. | **Required**. Max 200 characters. Strips whitespace. |
-| `description` | `string` | A description of the project. | Optional. Defaults to `""`. Max 2000 characters. |
+| `name` | `string` | Yes | Max 200 chars. Strips whitespace. |
+| `description` | `string` | No | Defaults to `""`. Max 2000 chars. |
 
-**Example Request:**
 ```json
 {
   "name": "Frontend E-Commerce App",
@@ -29,72 +38,134 @@ Creates a new project in the system.
 }
 ```
 
-### Response Payload (`ProjectDetailResponse`)
+### Response
 
-**Example Response:**
+> Save the `id` — you'll need it as `project_id` in Step 2.
+
 ```json
 {
-  "id": "123e4567-e89b-12d3-a456-426614174000",
+  "id": "aaa11111-e89b-12d3-a456-426614174000",
   "name": "Frontend E-Commerce App",
   "description": "Web application for the retail division.",
-  "created_at": "2026-09-30T10:25:12.056Z"
+  "created_at": "2026-09-30T10:25:12.056Z",
+  "pipelines": []
 }
 ```
 
 ---
 
-## 2. Pipeline Creation API
+## Step 2. Create Pipeline
 
-Creates a new pipeline under a specific repository. 
-
-> [!IMPORTANT]
-> The repository must already exist, and you will need its `repository_id` (UUID) to create a pipeline.
-
-- **Endpoint:** `/repositories/{repository_id}/pipelines`
-- **Method:** `POST`
-- **Success Status Code:** `201 Created`
+- **Endpoint:** `POST /projects/{project_id}/pipelines`
+- **Status Code:** `201 Created`
 
 ### Path Parameters
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `repository_id` | `UUID` | **Required**. The unique identifier of the repository where the pipeline will be created. |
+| `project_id` | `UUID` | The project ID from Step 1. |
 
-### Request Payload (`PipelineCreateRequest`)
+### Request
 
-| Field | Type | Description | Constraints |
+| Field | Type | Required | Constraints |
 | :--- | :--- | :--- | :--- |
-| `name` | `string` | The name of the pipeline. | **Required**. Max 500 characters. Strips whitespace. |
-| `description` | `string` | A description of the pipeline. | Optional. Defaults to `""`. Max 2000 characters. |
+| `name` | `string` | Yes | Max 500 chars. Strips whitespace. |
+| `description` | `string` | No | Defaults to `""`. Max 2000 chars. |
 
-**Example Request:**
 ```json
 {
   "name": "Production Deploy Pipeline",
-  "description": "Deploys the main branch to the production environment."
+  "description": "Deploys the main branch to production."
 }
 ```
 
-### Response Payload (`PipelineDetailResponse`)
+### Response
 
-**Example Response:**
+> Save the `id` — you'll need it as `pipeline_id` in Step 3.
+
 ```json
 {
-  "id": "987e6543-e21b-34d3-b789-426614174111",
-  "repository_id": "123e4567-e89b-12d3-a456-426614174000",
+  "id": "bbb22222-e21b-34d3-b789-426614174111",
+  "project_id": "aaa11111-e89b-12d3-a456-426614174000",
   "name": "Production Deploy Pipeline",
-  "description": "Deploys the main branch to the production environment.",
+  "description": "Deploys the main branch to production.",
   "current_config_version_id": null,
+  "created_at": "2026-09-30T10:30:12.056Z"
+}
+```
+
+---
+
+## Step 3. Create Repository
+
+- **Endpoint:** `POST /pipelines/{pipeline_id}/repositories`
+- **Status Code:** `201 Created`
+
+### Path Parameters
+
+| Field | Type | Description |
+| :--- | :--- | :--- |
+| `pipeline_id` | `UUID` | The pipeline ID from Step 2. |
+
+### Request
+
+| Field | Type | Required | Constraints |
+| :--- | :--- | :--- | :--- |
+| `provider` | `string` | Yes | e.g. "github", "gitlab". Max 500 chars. |
+| `external_id` | `string` | Yes | Repo ID from the provider. Max 500 chars. |
+| `full_name` | `string` | Yes | e.g. "org/repo-name". Max 500 chars. |
+| `default_branch` | `string` | Yes | e.g. "main". Max 500 chars. |
+| `repository_url` | `string` | No | Full URL of the repository. Max 500 chars. |
+
+```json
+{
+  "provider": "github",
+  "external_id": "987654321",
+  "full_name": "lohiya/frontend-app",
+  "default_branch": "main",
+  "repository_url": "https://github.com/lohiya/frontend-app"
+}
+```
+
+### Response
+
+```json
+{
+  "id": "ccc33333-e21b-34d3-b789-426614174222",
+  "pipeline_id": "bbb22222-e21b-34d3-b789-426614174111",
+  "provider": "github",
+  "external_id": "987654321",
+  "full_name": "lohiya/frontend-app",
+  "default_branch": "main",
+  "repository_url": "https://github.com/lohiya/frontend-app",
   "created_at": "2026-09-30T10:35:12.056Z"
 }
 ```
 
 ---
 
+## Listing APIs
+
+### List Projects (with pipelines included)
+`GET /projects?offset=0&limit=25`
+
+### Get Single Project (with pipelines included)
+`GET /projects/{project_id}`
+
+### List Pipelines for a Project
+`GET /projects/{project_id}/pipelines?offset=0&limit=25`
+
+### List Repositories for a Pipeline
+`GET /pipelines/{pipeline_id}/repositories?offset=0&limit=25`
+
+---
+
 ## Error Handling
 
-If a request fails, the API will typically respond with standard HTTP error codes. You should handle these appropriately in the frontend:
-- **`400 Bad Request`**: Validation error (e.g., missing required fields, exceeding character limits). The body will contain standard FastAPI validation error details.
-- **`422 Unprocessable Entity`**: Request body format is invalid or missing entirely.
-- **`404 Not Found`**: In the case of the Pipeline Creation API, if the provided `repository_id` does not exist.
-- **`500 Internal Server Error`**: Something went wrong on the backend.
+| Status Code | Meaning |
+| :--- | :--- |
+| `400` | Validation error (missing/invalid fields). |
+| `404` | Parent entity not found (e.g. project_id or pipeline_id doesn't exist). |
+| `409` | Conflict (e.g. duplicate pipeline name in same project). |
+| `422` | Request body format is invalid. |
+| `500` | Internal server error. |

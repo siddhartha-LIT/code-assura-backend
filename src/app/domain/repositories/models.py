@@ -7,7 +7,7 @@ from app.domain.common.validation import require_text
 
 @dataclass(frozen=True, slots=True)
 class Repository:
-    project_id: EntityId
+    pipeline_id: EntityId
     provider: str
     external_id: str
     full_name: str

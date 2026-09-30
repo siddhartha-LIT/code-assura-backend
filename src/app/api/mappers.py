@@ -43,6 +43,7 @@ def project_summary(project: Project) -> ProjectSummaryResponse:
         id=project.id,
         name=project.name,
         description=project.description,
+        status=project.status,
         created_at=project.created_at,
     )
 
@@ -54,7 +55,7 @@ def project_detail(project: Project) -> ProjectDetailResponse:
 def repository_summary(repository: Repository) -> RepositorySummaryResponse:
     return RepositorySummaryResponse(
         id=repository.id,
-        project_id=repository.project_id,
+        pipeline_id=repository.pipeline_id,
         provider=repository.provider,
         external_id=repository.external_id,
         full_name=repository.full_name,
@@ -71,7 +72,7 @@ def repository_detail(repository: Repository) -> RepositoryDetailResponse:
 def pipeline_summary(pipeline: Pipeline) -> PipelineSummaryResponse:
     return PipelineSummaryResponse(
         id=pipeline.id,
-        repository_id=pipeline.repository_id,
+        project_id=pipeline.project_id,
         name=pipeline.name,
         description=pipeline.description,
         current_config_version_id=pipeline.current_config_version_id,

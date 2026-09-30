@@ -41,8 +41,8 @@ def build_development_container() -> ApplicationContainer:
     runs = InMemoryPipelineRunRepository()
     return ApplicationContainer(
         projects=ProjectService(projects),
-        repositories=RepositoryConnectionService(repositories, projects),
-        pipelines=PipelineService(pipelines, repositories),
+        repositories=RepositoryConnectionService(repositories, pipelines),
+        pipelines=PipelineService(pipelines, projects),
         pipeline_configs=PipelineConfigService(
             configs,
             definitions,
@@ -77,8 +77,8 @@ def build_production_container() -> ApplicationContainer:
 
     return ApplicationContainer(
         projects=ProjectService(projects),
-        repositories=RepositoryConnectionService(repositories, projects),
-        pipelines=PipelineService(pipelines, repositories),
+        repositories=RepositoryConnectionService(repositories, pipelines),
+        pipelines=PipelineService(pipelines, projects),
         pipeline_configs=PipelineConfigService(
             configs,
             definitions,

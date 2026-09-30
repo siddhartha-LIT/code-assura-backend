@@ -19,7 +19,7 @@ class PipelineCreateRequest(BaseModel):
 
 class PipelineSummaryResponse(BaseModel):
     id: UUID
-    repository_id: UUID
+    project_id: UUID
     name: str
     description: str
     current_config_version_id: UUID | None

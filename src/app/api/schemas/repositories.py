@@ -20,7 +20,7 @@ class RepositoryCreateRequest(BaseModel):
 
 class RepositorySummaryResponse(BaseModel):
     id: UUID
-    project_id: UUID
+    pipeline_id: UUID
     provider: str
     external_id: str
     full_name: str
