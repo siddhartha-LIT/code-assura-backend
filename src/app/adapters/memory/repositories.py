@@ -3,6 +3,18 @@ from threading import RLock
 from typing import TypeVar
 
 from app.domain.common.identifiers import EntityId
+from app.domain.pipelines.components import (
+    SUPPORTED_FRAMEWORKS,
+    SUPPORTED_LANGUAGES,
+    SUPPORTED_MIGRATION_TOOLS,
+    ArtifactType,
+    ComponentFramework,
+    ComponentLanguage,
+    ComponentType,
+    DatabaseType,
+    MigrationTool,
+    PipelineComponent,
+)
 from app.domain.pipelines.definitions import ResolvedPipelineDefinition
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
 from app.domain.projects.models import Project, ProjectStatus
@@ -46,7 +58,6 @@ class InMemoryProjectRepository:
             project = self._items.get(project_id)
             if project:
                 self._items[project_id] = replace(project, status=status)
-
 
 
 class InMemoryRepositoryConnectionRepository:
@@ -107,9 +118,7 @@ class InMemoryPipelineRepository:
     ) -> tuple[tuple[Pipeline, ...], int]:
         with self._lock:
             items = [
-                item
-                for item in self._items.values()
-                if item.project_id == project_id
+                item for item in self._items.values() if item.project_id == project_id
             ]
             return _page(items, offset, limit)
 
@@ -121,6 +130,67 @@ class InMemoryPipelineRepository:
                 and item.name.strip().casefold() == normalized
                 for item in self._items.values()
             )
+
+
+class InMemoryPipelineComponentRepository:
+    def __init__(self) -> None:
+        self._items: dict[EntityId, PipelineComponent] = {}
+        self._lock = RLock()
+
+    def add(self, component: PipelineComponent) -> None:
+        with self._lock:
+            self._items[component.id] = component
+
+    def options(self) -> dict[str, object]:
+        languages_by_component = {
+            component.value: [language.value for language in languages]
+            for component, languages in SUPPORTED_LANGUAGES.items()
+        }
+        return {
+            "components": [item.value for item in ComponentType],
+            "languages": [item.value for item in ComponentLanguage],
+            "languages_by_component": languages_by_component,
+            "frameworks_by_component": {
+                component: {
+                    language: [
+                        framework.value
+                        for framework in SUPPORTED_FRAMEWORKS[
+                            ComponentLanguage(language)
+                        ]
+                    ]
+                    for language in languages
+                }
+                for component, languages in languages_by_component.items()
+            },
+            "artifact_types": [item.value for item in ArtifactType],
+            "databases": [item.value for item in DatabaseType],
+            "migration_tools_by_language": {
+                language.value: [tool.value for tool in tools]
+                for language, tools in SUPPORTED_MIGRATION_TOOLS.items()
+            },
+        }
+
+    def supports_configuration(
+        self,
+        component: ComponentType,
+        language: ComponentLanguage,
+        framework: ComponentFramework,
+        migration_tool: MigrationTool,
+    ) -> bool:
+        return (
+            language in SUPPORTED_LANGUAGES[component]
+            and framework in SUPPORTED_FRAMEWORKS[language]
+            and migration_tool in SUPPORTED_MIGRATION_TOOLS[language]
+        )
+
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[PipelineComponent, ...], int]:
+        with self._lock:
+            items = [
+                item for item in self._items.values() if item.pipeline_id == pipeline_id
+            ]
+            return _page(items, offset, limit)
 
 
 class InMemoryPipelineConfigRepository:

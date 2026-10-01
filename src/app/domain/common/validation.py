@@ -52,4 +52,3 @@ def validate_dependency_graph(
 
     for node_id in dependencies:
         visit(node_id)
-

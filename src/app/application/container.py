@@ -3,6 +3,7 @@ from pathlib import Path
 
 from app.adapters.execution import LocalProcessExecutor, LocalRunWorkspace
 from app.adapters.memory.repositories import (
+    InMemoryPipelineComponentRepository,
     InMemoryPipelineConfigRepository,
     InMemoryPipelineRepository,
     InMemoryPipelineRunRepository,
@@ -10,15 +11,16 @@ from app.adapters.memory.repositories import (
     InMemoryRepositoryConnectionRepository,
     InMemoryResolvedDefinitionRepository,
 )
+from app.application.execution import PipelineExecutionEngine, PipelineExecutionService
+from app.application.resolvers import StandardTemplateResolver
 from app.application.services import (
+    PipelineComponentService,
     PipelineConfigService,
     PipelineRunService,
     PipelineService,
     ProjectService,
     RepositoryConnectionService,
 )
-from app.application.execution import PipelineExecutionEngine, PipelineExecutionService
-from app.application.resolvers import StandardTemplateResolver
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +29,7 @@ class ApplicationContainer:
     repositories: RepositoryConnectionService
     pipelines: PipelineService
     pipeline_configs: PipelineConfigService
+    pipeline_components: PipelineComponentService
     pipeline_runs: PipelineRunService
     pipeline_execution: PipelineExecutionService | None = None
 
@@ -37,6 +40,7 @@ def build_development_container() -> ApplicationContainer:
     repositories = InMemoryRepositoryConnectionRepository()
     pipelines = InMemoryPipelineRepository()
     configs = InMemoryPipelineConfigRepository()
+    components = InMemoryPipelineComponentRepository()
     definitions = InMemoryResolvedDefinitionRepository()
     runs = InMemoryPipelineRunRepository()
     return ApplicationContainer(
@@ -49,6 +53,7 @@ def build_development_container() -> ApplicationContainer:
             pipelines,
             StandardTemplateResolver(),
         ),
+        pipeline_components=PipelineComponentService(components, pipelines),
         pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
         pipeline_execution=PipelineExecutionService(
             runs,
@@ -63,15 +68,21 @@ def build_development_container() -> ApplicationContainer:
 def build_production_container() -> ApplicationContainer:
     """Wire database adapters explicitly for production use."""
     from app.adapters.database.database import SessionLocal
+    from app.adapters.database.sql_components import SqlPipelineComponentRepository
+    from app.adapters.database.sql_pipelines import (
+        SqlPipelineConfigRepository,
+        SqlPipelineRepository,
+        SqlResolvedDefinitionRepository,
+    )
     from app.adapters.database.sql_projects import SqlProjectRepository
     from app.adapters.database.sql_repositories import SqlRepositoryConnectionRepository
-    from app.adapters.database.sql_pipelines import SqlPipelineRepository, SqlPipelineConfigRepository, SqlResolvedDefinitionRepository
     from app.adapters.database.sql_runs import SqlPipelineRunRepository
 
     projects = SqlProjectRepository(SessionLocal)
     repositories = SqlRepositoryConnectionRepository(SessionLocal)
     pipelines = SqlPipelineRepository(SessionLocal)
     configs = SqlPipelineConfigRepository(SessionLocal)
+    components = SqlPipelineComponentRepository(SessionLocal)
     definitions = SqlResolvedDefinitionRepository(SessionLocal)
     runs = SqlPipelineRunRepository(SessionLocal)
 
@@ -85,6 +96,7 @@ def build_production_container() -> ApplicationContainer:
             pipelines,
             StandardTemplateResolver(),
         ),
+        pipeline_components=PipelineComponentService(components, pipelines),
         pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
         pipeline_execution=PipelineExecutionService(
             runs,

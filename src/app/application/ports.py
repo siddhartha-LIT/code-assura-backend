@@ -2,7 +2,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from app.domain.common.identifiers import EntityId
-from app.domain.pipelines.definitions import ControlledCommand, ResolvedPipelineDefinition
+from app.domain.pipelines.components import (
+    ComponentFramework,
+    ComponentLanguage,
+    ComponentType,
+    MigrationTool,
+    PipelineComponent,
+)
+from app.domain.pipelines.definitions import (
+    ControlledCommand,
+    ResolvedPipelineDefinition,
+)
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
 from app.domain.projects.models import Project, ProjectStatus
 from app.domain.repositories.models import Repository
@@ -41,6 +51,21 @@ class PipelineRepositoryPort(Protocol):
     def exists_name(self, project_id: EntityId, name: str) -> bool: ...
 
 
+class PipelineComponentRepositoryPort(Protocol):
+    def add(self, component: PipelineComponent) -> None: ...
+    def options(self) -> dict[str, object]: ...
+    def supports_configuration(
+        self,
+        component: ComponentType,
+        language: ComponentLanguage,
+        framework: ComponentFramework,
+        migration_tool: MigrationTool,
+    ) -> bool: ...
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[PipelineComponent, ...], int]: ...
+
+
 class PipelineConfigRepositoryPort(Protocol):
     def add(self, config: PipelineConfigVersion) -> None: ...
     def get(self, config_id: EntityId) -> PipelineConfigVersion | None: ...
@@ -59,9 +84,7 @@ class ResolvedDefinitionRepositoryPort(Protocol):
 
 
 class PipelineDefinitionResolverPort(Protocol):
-    def resolve(
-        self, config: PipelineConfigVersion
-    ) -> ResolvedPipelineDefinition: ...
+    def resolve(self, config: PipelineConfigVersion) -> ResolvedPipelineDefinition: ...
 
 
 class PipelineRunRepositoryPort(Protocol):

@@ -6,8 +6,9 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.domain.runs.status import ExecutionStatus
 
-
-OptionalText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+OptionalText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+]
 
 
 class PipelineRunCreateRequest(BaseModel):

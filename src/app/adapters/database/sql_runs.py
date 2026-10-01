@@ -1,19 +1,23 @@
 """SQL-backed repository adapter for the Runs module."""
+
 from sqlalchemy.orm import Session
 
+from app.adapters.database.pipelines import PipelineConfigVersionModel
+from app.adapters.database.runs import PipelineRunModel, StageRunModel, StepRunModel
+from app.adapters.database.sql_pipelines import (
+    ResolvedDefinitionModel,
+    _resolved_from_json,
+)
 from app.domain.common.identifiers import EntityId
-from app.domain.pipelines.models import PipelineConfigVersion, PipelineDefinitionMode
 from app.domain.pipelines.definitions import ResolvedPipelineDefinition
+from app.domain.pipelines.models import PipelineConfigVersion, PipelineDefinitionMode
 from app.domain.runs.models import PipelineRun, StageRun, StepRun
 from app.domain.runs.status import ExecutionStatus
-from app.adapters.database.runs import PipelineRunModel, StageRunModel, StepRunModel
-from app.adapters.database.pipelines import PipelineConfigVersionModel
-from app.adapters.database.sql_pipelines import _resolved_from_json, ResolvedDefinitionModel
-
 
 # ---------------------------------------------------------------------------
 # Row <-> Domain mapping helpers
 # ---------------------------------------------------------------------------
+
 
 def _step_to_domain(row: StepRunModel, stage_run_id: EntityId) -> StepRun:
     return StepRun(
@@ -91,6 +95,7 @@ def _run_to_domain(
 # Domain -> Row helpers
 # ---------------------------------------------------------------------------
 
+
 def _save_run_rows(session: Session, run: PipelineRun) -> None:
     """Persist the run, its stages, and their steps as flat rows."""
     run_row = PipelineRunModel(
@@ -133,6 +138,7 @@ def _save_run_rows(session: Session, run: PipelineRun) -> None:
 # ---------------------------------------------------------------------------
 # SqlPipelineRunRepository
 # ---------------------------------------------------------------------------
+
 
 class SqlPipelineRunRepository:
     def __init__(self, session: Session) -> None:

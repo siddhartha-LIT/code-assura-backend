@@ -13,12 +13,12 @@ from app.api.schemas.projects import (
 )
 from app.application.container import ApplicationContainer
 
-
 router = APIRouter(prefix="/projects", tags=["projects"])
 Container = Annotated[ApplicationContainer, Depends(get_container)]
 
 
 from app.domain.projects.models import ProjectStatus
+
 
 def _enrich_with_pipelines(
     project_response: ProjectSummaryResponse | ProjectDetailResponse,
@@ -61,7 +61,9 @@ def _enrich_with_pipelines(
     return project_response
 
 
-@router.post("", response_model=ProjectDetailResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "", response_model=ProjectDetailResponse, status_code=status.HTTP_201_CREATED
+)
 def create_project(
     payload: ProjectCreateRequest, container: Container
 ) -> ProjectDetailResponse:
@@ -79,8 +81,7 @@ def list_projects(
 ) -> PageResponse[ProjectSummaryResponse]:
     items, total = container.projects.list(offset, limit)
     enriched_items = [
-        _enrich_with_pipelines(project_summary(item), container)
-        for item in items
+        _enrich_with_pipelines(project_summary(item), container) for item in items
     ]
     return PageResponse(
         items=enriched_items,

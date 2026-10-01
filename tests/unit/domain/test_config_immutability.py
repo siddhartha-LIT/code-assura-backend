@@ -3,7 +3,6 @@ from dataclasses import FrozenInstanceError, replace
 from uuid import uuid4
 
 import pytest
-
 from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.models import Pipeline
 from app.domain.projects.models import Project
@@ -46,13 +45,10 @@ def test_run_rejects_definition_for_another_config_version(
     run_factory: Callable[..., PipelineRun],
 ) -> None:
     run = run_factory()
-    mismatched_definition = replace(
-        run.resolved_definition, config_version_id=uuid4()
-    )
+    mismatched_definition = replace(run.resolved_definition, config_version_id=uuid4())
 
     with pytest.raises(
         DomainValidationError,
         match="resolved definition must reference the run configuration version",
     ):
         replace(run, resolved_definition=mismatched_definition)
-

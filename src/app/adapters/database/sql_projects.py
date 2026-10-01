@@ -1,9 +1,10 @@
 """SQL-backed repository adapter for the Projects module."""
+
 from sqlalchemy.orm import Session
 
+from app.adapters.database.projects import ProjectModel
 from app.domain.common.identifiers import EntityId
 from app.domain.projects.models import Project, ProjectStatus
-from app.adapters.database.projects import ProjectModel
 
 
 def _to_domain(row: ProjectModel) -> Project:
@@ -40,12 +41,7 @@ class SqlProjectRepository:
 
     def list(self, offset: int, limit: int) -> tuple[tuple[Project, ...], int]:
         total = self._session.query(ProjectModel).count()
-        rows = (
-            self._session.query(ProjectModel)
-            .offset(offset)
-            .limit(limit)
-            .all()
-        )
+        rows = self._session.query(ProjectModel).offset(offset).limit(limit).all()
         return tuple(_to_domain(r) for r in rows), total
 
     def exists_name(self, name: str) -> bool:

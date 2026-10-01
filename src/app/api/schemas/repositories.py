@@ -4,8 +4,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-
-RequiredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+RequiredText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+]
 
 
 class RepositoryCreateRequest(BaseModel):

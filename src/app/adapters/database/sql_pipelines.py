@@ -2,12 +2,18 @@
 
 Covers: Pipeline, PipelineConfigVersion, and ResolvedPipelineDefinition.
 """
+
 import json
+
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.adapters.database.pipelines import (
+    PipelineConfigVersionModel,
+    PipelineModel,
+    ResolvedDefinitionModel,
+)
 from app.domain.common.identifiers import EntityId
-from app.domain.pipelines.models import Pipeline, PipelineConfigVersion, PipelineDefinitionMode
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,
     ControlledCommand,
@@ -15,16 +21,16 @@ from app.domain.pipelines.definitions import (
     StageDefinition,
     StepDefinition,
 )
-from app.adapters.database.pipelines import (
-    PipelineModel,
-    PipelineConfigVersionModel,
-    ResolvedDefinitionModel,
+from app.domain.pipelines.models import (
+    Pipeline,
+    PipelineConfigVersion,
+    PipelineDefinitionMode,
 )
-
 
 # ---------------------------------------------------------------------------
 # Pipeline
 # ---------------------------------------------------------------------------
+
 
 def _pipeline_to_domain(row: PipelineModel) -> Pipeline:
     return Pipeline(
@@ -107,6 +113,7 @@ class SqlPipelineRepository:
 # PipelineConfigVersion
 # ---------------------------------------------------------------------------
 
+
 def _config_to_domain(row: PipelineConfigVersionModel) -> PipelineConfigVersion:
     return PipelineConfigVersion(
         id=EntityId(row.id),
@@ -185,10 +192,15 @@ class SqlPipelineConfigRepository:
 # ResolvedPipelineDefinition
 # ---------------------------------------------------------------------------
 
+
 def _serialize_operation(op):
     """Serialize a StepOperation (BuiltInActionReference | ControlledCommand) to dict."""
     if isinstance(op, BuiltInActionReference):
-        return {"type": "builtin", "action_name": op.action_name, "action_version": op.action_version}
+        return {
+            "type": "builtin",
+            "action_name": op.action_name,
+            "action_version": op.action_version,
+        }
     elif isinstance(op, ControlledCommand):
         return {
             "type": "command",
@@ -221,25 +233,31 @@ def _resolved_to_json(definition: ResolvedPipelineDefinition) -> str:
     for stage in definition.stages:
         steps_data = []
         for step in stage.steps:
-            steps_data.append({
-                "step_id": step.step_id,
-                "name": step.name,
-                "order": step.order,
-                "operation": _serialize_operation(step.operation),
-                "depends_on": list(step.depends_on),
-            })
-        stages_data.append({
-            "stage_id": stage.stage_id,
-            "name": stage.name,
-            "order": stage.order,
-            "steps": steps_data,
-            "depends_on": list(stage.depends_on),
-        })
-    return json.dumps({
-        "schema_version": definition.schema_version,
-        "content_hash": definition.content_hash,
-        "stages": stages_data,
-    })
+            steps_data.append(
+                {
+                    "step_id": step.step_id,
+                    "name": step.name,
+                    "order": step.order,
+                    "operation": _serialize_operation(step.operation),
+                    "depends_on": list(step.depends_on),
+                }
+            )
+        stages_data.append(
+            {
+                "stage_id": stage.stage_id,
+                "name": stage.name,
+                "order": stage.order,
+                "steps": steps_data,
+                "depends_on": list(stage.depends_on),
+            }
+        )
+    return json.dumps(
+        {
+            "schema_version": definition.schema_version,
+            "content_hash": definition.content_hash,
+            "stages": stages_data,
+        }
+    )
 
 
 def _resolved_from_json(
@@ -298,9 +316,7 @@ class SqlResolvedDefinitionRepository:
     ) -> ResolvedPipelineDefinition | None:
         row = (
             self._session.query(ResolvedDefinitionModel)
-            .filter(
-                ResolvedDefinitionModel.config_version_id == str(config_version_id)
-            )
+            .filter(ResolvedDefinitionModel.config_version_id == str(config_version_id))
             .first()
         )
         if row is None:

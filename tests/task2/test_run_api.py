@@ -18,7 +18,9 @@ def create_run(harness, seeded, **overrides):
     )
 
 
-def test_run_create_list_detail_preserves_exact_references_and_metadata(harness) -> None:
+def test_run_create_list_detail_preserves_exact_references_and_metadata(
+    harness,
+) -> None:
     seeded = harness.seed_pipeline(suffix="run")
     created = create_run(harness, seeded)
     assert created.status_code == 201
@@ -48,7 +50,9 @@ def test_run_create_list_detail_preserves_exact_references_and_metadata(harness)
     assert stored.resolved_definition.id == seeded.resolved_definition_id
 
 
-def test_run_creation_only_records_pending_execution_and_invokes_no_executor(harness) -> None:
+def test_run_creation_only_records_pending_execution_and_invokes_no_executor(
+    harness,
+) -> None:
     seeded = harness.seed_pipeline(suffix="no-executor")
     response = create_run(harness, seeded)
     assert response.status_code == 201
@@ -71,9 +75,7 @@ def test_run_requires_published_configuration_and_uses_auto_resolution(harness) 
         project.id, "generic", "unconfigured", "team/unconfigured", "trunk"
     )
     pipeline = harness.container.pipelines.create(repository.id, "No config")
-    no_config = harness.client.post(
-        f"/api/v1/pipelines/{pipeline.id}/runs", json={}
-    )
+    no_config = harness.client.post(f"/api/v1/pipelines/{pipeline.id}/runs", json={})
     assert no_config.status_code == 409
     assert no_config.json()["error"]["code"] == "OPERATION_NOT_READY"
 
@@ -90,17 +92,13 @@ def test_stage_and_step_list_detail_preserve_arbitrary_names(harness) -> None:
     run = create_run(harness, seeded).json()
     run_id = run["id"]
 
-    stages = harness.client.get(
-        f"/api/v1/runs/{run_id}/stages?offset=0&limit=1"
-    ).json()
+    stages = harness.client.get(f"/api/v1/runs/{run_id}/stages?offset=0&limit=1").json()
     assert set(stages) == {"items", "offset", "limit", "total"}
     assert (stages["offset"], stages["limit"], stages["total"]) == (0, 1, 2)
     assert stages["items"][0]["stage_definition_id"] == "assemble-nebula"
     assert stages["items"][0]["name"] == "Assemble Nebula"
 
-    stage = harness.client.get(
-        f"/api/v1/runs/{run_id}/stages/assemble-nebula"
-    )
+    stage = harness.client.get(f"/api/v1/runs/{run_id}/stages/assemble-nebula")
     assert stage.status_code == 200
     assert [step["step_definition_id"] for step in stage.json()["steps"]] == [
         "collect-stardust",

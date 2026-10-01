@@ -1,2 +1,1 @@
 """SDLC control-plane application."""
-

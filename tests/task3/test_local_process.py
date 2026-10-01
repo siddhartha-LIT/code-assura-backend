@@ -2,7 +2,6 @@ import asyncio
 import sys
 
 import pytest
-
 from app.adapters.execution.local_process import LocalProcessExecutor
 from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.definitions import ControlledCommand
@@ -12,7 +11,9 @@ def execute(command: ControlledCommand, workspace):
     return asyncio.run(LocalProcessExecutor().execute(command, workspace))
 
 
-def test_simple_command_captures_stdout_stderr_exit_code_and_timestamps(tmp_path) -> None:
+def test_simple_command_captures_stdout_stderr_exit_code_and_timestamps(
+    tmp_path,
+) -> None:
     result = execute(
         ControlledCommand(
             (

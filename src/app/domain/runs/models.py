@@ -6,7 +6,7 @@ from app.domain.common.identifiers import EntityId, new_entity_id
 from app.domain.common.validation import require_text, require_unique
 from app.domain.pipelines.definitions import ResolvedPipelineDefinition
 from app.domain.pipelines.models import PipelineConfigVersion
-from app.domain.runs.status import ExecutionStatus, TERMINAL_STATUSES
+from app.domain.runs.status import TERMINAL_STATUSES, ExecutionStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,9 +131,7 @@ class PipelineRun:
                 stage_run.stage_definition_id
             )
             expected_step_ids = {step.step_id for step in stage_definition.steps}
-            actual_step_ids = {
-                step.step_definition_id for step in stage_run.steps
-            }
+            actual_step_ids = {step.step_definition_id for step in stage_run.steps}
             if actual_step_ids != expected_step_ids:
                 raise DomainValidationError(
                     f"stage run {stage_run.stage_definition_id} steps must exactly "

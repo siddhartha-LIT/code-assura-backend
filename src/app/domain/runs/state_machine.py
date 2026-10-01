@@ -57,8 +57,6 @@ def validate_transition(current: ExecutionStatus, target: ExecutionStatus) -> No
         )
 
 
-def transition(
-    entity: ExecutionEntity, target: ExecutionStatus
-) -> ExecutionEntity:
+def transition(entity: ExecutionEntity, target: ExecutionStatus) -> ExecutionEntity:
     validate_transition(entity.status, target)
     return replace(entity, status=target)

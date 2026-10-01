@@ -1,39 +1,48 @@
-import clickhouse_connect
-import time
-import sys
 import os
+import sys
+import time
+
+import clickhouse_connect
+from clickhouse_connect.driver.exceptions import OperationalError
 
 # Add src to python path to import the config
-sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(__file__), 'src')))
+sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(__file__), "src")))
 from app.config import settings
 
+
+class ClickHouseConnectionError(RuntimeError):
+    """Raised when ClickHouse remains unavailable after connection retries."""
+
+
 def setup_clickhouse_schema():
-    print(f"Connecting to ClickHouse at {settings.clickhouse_host}:{settings.clickhouse_port}...")
+    print(
+        f"Connecting to ClickHouse at {settings.clickhouse_host}:{settings.clickhouse_port}..."
+    )
     # Wait for ClickHouse to be fully ready
     for _ in range(30):
         try:
             client = clickhouse_connect.get_client(
-                host=settings.clickhouse_host, 
-                port=settings.clickhouse_port, 
-                username=settings.clickhouse_user, 
-                password=settings.clickhouse_password
+                host=settings.clickhouse_host,
+                port=settings.clickhouse_port,
+                username=settings.clickhouse_user,
+                password=settings.clickhouse_password,
             )
             break
-        except Exception:
+        except OperationalError:
             time.sleep(2)
     else:
-        raise Exception("Failed to connect to ClickHouse")
+        raise ClickHouseConnectionError("Failed to connect to ClickHouse")
 
     print("Creating OLAP databases and tables...")
-    
+
     # Create the database if it doesn't exist
-    client.command(f'CREATE DATABASE IF NOT EXISTS {settings.clickhouse_db}')
-    
+    client.command(f"CREATE DATABASE IF NOT EXISTS {settings.clickhouse_db}")
+
     # Switch to the database
-    client.command(f'USE {settings.clickhouse_db}')
-    
+    client.command(f"USE {settings.clickhouse_db}")
+
     # Table for Pipeline Runs Analytics
-    client.command('''
+    client.command("""
         CREATE TABLE IF NOT EXISTS pipeline_runs_analytics (
             run_id String,
             pipeline_id String,
@@ -48,10 +57,10 @@ def setup_clickhouse_schema():
             source_branch String
         ) ENGINE = MergeTree()
         ORDER BY (started_at, project_id, pipeline_id)
-    ''')
-    
+    """)
+
     # Table for Step Runs Analytics
-    client.command('''
+    client.command("""
         CREATE TABLE IF NOT EXISTS step_runs_analytics (
             step_run_id String,
             stage_run_id String,
@@ -66,9 +75,10 @@ def setup_clickhouse_schema():
             exit_code Int32
         ) ENGINE = MergeTree()
         ORDER BY (started_at, project_id, pipeline_id)
-    ''')
+    """)
 
     print("OLAP schema setup complete!")
+
 
 if __name__ == "__main__":
     setup_clickhouse_schema()

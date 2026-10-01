@@ -7,7 +7,9 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from app.api.schemas.pipelines import PipelineSummaryResponse
 from app.domain.projects.models import ProjectStatus
 
-ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+ProjectName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+]
 
 
 class ProjectCreateRequest(BaseModel):

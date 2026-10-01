@@ -21,7 +21,6 @@ from app.api.schemas.pipelines import (
 )
 from app.application.container import ApplicationContainer
 
-
 router = APIRouter(tags=["pipelines"])
 Container = Annotated[ApplicationContainer, Depends(get_container)]
 

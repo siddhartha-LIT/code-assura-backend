@@ -35,18 +35,14 @@ def test_normal_api_flow_auto_resolves_then_executes_real_commands(
         for step in stage["steps"]
     )
 
-    executed = task4_harness.client.post(
-        f"/api/v1/runs/{pending['id']}/execute"
-    )
+    executed = task4_harness.client.post(f"/api/v1/runs/{pending['id']}/execute")
     assert executed.status_code == 200
     completed = executed.json()
     assert completed["status"] == "PASSED"
     assert completed["counters"]["completed_stages"] == 2
     assert completed["counters"]["completed_steps"] == 3
 
-    stages = {
-        stage["stage_definition_id"]: stage for stage in completed["stages"]
-    }
+    stages = {stage["stage_definition_id"]: stage for stage in completed["stages"]}
     assert set(stages) == {"banana-validation", "manager-demo-whatever"}
     assert all(stage["status"] == "PASSED" for stage in stages.values())
     steps = {
@@ -68,7 +64,5 @@ def test_normal_api_flow_auto_resolves_then_executes_real_commands(
     assert steps["execution-proof"]["stdout"].strip() == "real pipeline works"
     assert all(step["stderr"] == "" for step in steps.values())
 
-    persisted = task4_harness.client.get(
-        f"/api/v1/runs/{pending['id']}"
-    ).json()
+    persisted = task4_harness.client.get(f"/api/v1/runs/{pending['id']}").json()
     assert persisted == completed

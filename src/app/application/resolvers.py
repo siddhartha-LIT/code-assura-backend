@@ -14,9 +14,7 @@ from app.domain.pipelines.models import PipelineConfigVersion, PipelineDefinitio
 # Converts STANDARD_TEMPLATE JSON into the immutable topology consumed
 # by PipelineRun and the Task 3 execution engine.
 class StandardTemplateResolver:
-    def resolve(
-        self, config: PipelineConfigVersion
-    ) -> ResolvedPipelineDefinition:
+    def resolve(self, config: PipelineConfigVersion) -> ResolvedPipelineDefinition:
         if config.definition_mode is not PipelineDefinitionMode.STANDARD_TEMPLATE:
             raise DomainValidationError(
                 "standard template resolver received an unsupported definition mode"
@@ -53,12 +51,12 @@ class StandardTemplateResolver:
         stage_id = self._required_text(data, "id", f"stages[{index}]")
         name = self._required_text(data, "name", f"stages[{index}]")
         order = self._required_integer(data, "order", f"stages[{index}]")
-        depends_on = self._text_tuple(data.get("depends_on", []), f"stages[{index}].depends_on")
+        depends_on = self._text_tuple(
+            data.get("depends_on", []), f"stages[{index}].depends_on"
+        )
         steps_data = self._required_list(data, "steps", f"stages[{index}]")
         if not steps_data:
-            raise DomainValidationError(
-                f"stages[{index}].steps must not be empty"
-            )
+            raise DomainValidationError(f"stages[{index}].steps must not be empty")
 
         # Each configured step becomes the existing StepDefinition model;
         # arbitrary step names and IDs have no effect on execution behavior.
@@ -74,9 +72,7 @@ class StandardTemplateResolver:
             steps=steps,
         )
 
-    def _step(
-        self, value: Any, stage_index: int, step_index: int
-    ) -> StepDefinition:
+    def _step(self, value: Any, stage_index: int, step_index: int) -> StepDefinition:
         location = f"stages[{stage_index}].steps[{step_index}]"
         data = self._object(value, location)
         operation_data = data.get("operation")
@@ -102,14 +98,10 @@ class StandardTemplateResolver:
             )
         argv = self._required_list(data, "argv", location)
         if not argv:
-            raise DomainValidationError(
-                "controlled command argv must not be empty"
-            )
+            raise DomainValidationError("controlled command argv must not be empty")
         arguments = self._text_tuple(argv, f"{location}.argv")
         working_directory = data.get("working_directory")
-        if working_directory is not None and not isinstance(
-            working_directory, str
-        ):
+        if working_directory is not None and not isinstance(working_directory, str):
             raise DomainValidationError(
                 f"{location}.working_directory must be a string"
             )
@@ -136,9 +128,7 @@ class StandardTemplateResolver:
         return value
 
     @staticmethod
-    def _required_list(
-        data: dict[str, Any], key: str, location: str
-    ) -> list[Any]:
+    def _required_list(data: dict[str, Any], key: str, location: str) -> list[Any]:
         if key not in data:
             raise DomainValidationError(f"{location}.{key} is required")
         value = data[key]
@@ -170,7 +160,5 @@ class StandardTemplateResolver:
             raise DomainValidationError(f"{location} must be a list")
         for item in value:
             if not isinstance(item, str):
-                raise DomainValidationError(
-                    f"{location} entries must be strings"
-                )
+                raise DomainValidationError(f"{location} entries must be strings")
         return tuple(value)

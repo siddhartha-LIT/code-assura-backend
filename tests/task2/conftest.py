@@ -2,9 +2,8 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.adapters.memory.repositories import (
+    InMemoryPipelineComponentRepository,
     InMemoryPipelineConfigRepository,
     InMemoryPipelineRepository,
     InMemoryPipelineRunRepository,
@@ -15,6 +14,7 @@ from app.adapters.memory.repositories import (
 from app.application.container import ApplicationContainer
 from app.application.resolvers import StandardTemplateResolver
 from app.application.services import (
+    PipelineComponentService,
     PipelineConfigService,
     PipelineRunService,
     PipelineService,
@@ -27,6 +27,7 @@ from app.domain.pipelines.definitions import (
     StepDefinition,
 )
 from app.main import create_app
+from fastapi.testclient import TestClient
 
 
 @dataclass(frozen=True)
@@ -163,16 +164,18 @@ def harness() -> Task2Harness:
     projects = InMemoryProjectRepository()
     repositories = InMemoryRepositoryConnectionRepository()
     pipelines = InMemoryPipelineRepository()
+    components = InMemoryPipelineComponentRepository()
     configs = InMemoryPipelineConfigRepository()
     definitions = InMemoryResolvedDefinitionRepository()
     runs = InMemoryPipelineRunRepository()
     container = ApplicationContainer(
         projects=ProjectService(projects),
-        repositories=RepositoryConnectionService(repositories, projects),
-        pipelines=PipelineService(pipelines, repositories),
+        repositories=RepositoryConnectionService(repositories, pipelines),
+        pipelines=PipelineService(pipelines, projects),
         pipeline_configs=PipelineConfigService(
             configs, definitions, pipelines, StandardTemplateResolver()
         ),
+        pipeline_components=PipelineComponentService(components, pipelines),
         pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
     )
     client = TestClient(create_app(container))

@@ -35,7 +35,7 @@ from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
 from app.domain.projects.models import Project
 from app.domain.repositories.models import Repository
 from app.domain.runs.models import PipelineRun, StageRun, StepRun
-from app.domain.runs.status import ExecutionStatus, TERMINAL_STATUSES
+from app.domain.runs.status import TERMINAL_STATUSES, ExecutionStatus
 
 
 def project_summary(project: Project) -> ProjectSummaryResponse:
@@ -125,7 +125,10 @@ def _stage_definition(stage: StageDefinition) -> StageDefinitionResponse:
         name=stage.name,
         order=stage.order,
         depends_on=list(stage.depends_on),
-        steps=[_step_definition(item) for item in sorted(stage.steps, key=lambda value: value.order)],
+        steps=[
+            _step_definition(item)
+            for item in sorted(stage.steps, key=lambda value: value.order)
+        ],
     )
 
 
@@ -172,9 +175,7 @@ def _run_counters(run: PipelineRun) -> RunCountersResponse:
     )
 
 
-def _step_run(
-    step_run: StepRun, step_definition: StepDefinition
-) -> StepRunResponse:
+def _step_run(step_run: StepRun, step_definition: StepDefinition) -> StepRunResponse:
     command = (
         step_definition.operation
         if isinstance(step_definition.operation, ControlledCommand)
@@ -200,9 +201,7 @@ def _step_run(
     )
 
 
-def stage_run_detail(
-    run: PipelineRun, stage_run: StageRun
-) -> StageRunDetailResponse:
+def stage_run_detail(run: PipelineRun, stage_run: StageRun) -> StageRunDetailResponse:
     definition = run.resolved_definition.stage(stage_run.stage_definition_id)
     step_runs = {item.step_definition_id: item for item in stage_run.steps}
     steps = [
@@ -222,9 +221,7 @@ def stage_run_detail(
     )
 
 
-def stage_run_summary(
-    run: PipelineRun, stage_run: StageRun
-) -> StageRunSummaryResponse:
+def stage_run_summary(run: PipelineRun, stage_run: StageRun) -> StageRunSummaryResponse:
     detail = stage_run_detail(run, stage_run)
     return StageRunSummaryResponse(**detail.model_dump(exclude={"steps"}))
 

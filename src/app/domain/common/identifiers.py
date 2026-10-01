@@ -6,4 +6,3 @@ EntityId: TypeAlias = UUID
 
 def new_entity_id() -> EntityId:
     return uuid4()
-

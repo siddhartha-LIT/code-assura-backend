@@ -6,8 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.domain.pipelines.models import PipelineDefinitionMode
 
-
-RequiredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+RequiredText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+]
 
 
 class PipelineCreateRequest(BaseModel):

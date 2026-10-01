@@ -1,16 +1,19 @@
 """Alembic env.py — shares the same database URL as the application."""
+
 import os
 import sys
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config, pool
 from alembic import context
+from sqlalchemy import engine_from_config, pool
 
 # Make the project's `src` importable so we can reach the ORM models.
-sys.path.insert(0, os.path.realpath(os.path.join(os.path.dirname(__file__), '..', 'src')))
+sys.path.insert(
+    0, os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "src"))
+)
 
-from app.adapters.database.models import Base          # noqa: E402
-from app.adapters.database.database import DATABASE_URL  # noqa: E402
+from app.adapters.database.database import DATABASE_URL
+from app.adapters.database.models import Base
 
 # Alembic Config object (provides access to .ini values).
 config = context.config
@@ -53,7 +56,9 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             include_schemas=True,
-            version_table_schema=target_metadata.schema if target_metadata.schema else None,
+            version_table_schema=target_metadata.schema
+            if target_metadata.schema
+            else None,
         )
         with context.begin_transaction():
             context.run_migrations()

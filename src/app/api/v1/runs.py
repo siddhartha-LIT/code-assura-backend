@@ -22,7 +22,6 @@ from app.api.schemas.runs import (
 )
 from app.application.container import ApplicationContainer
 
-
 router = APIRouter(tags=["pipeline-runs"])
 Container = Annotated[ApplicationContainer, Depends(get_container)]
 
@@ -101,7 +100,9 @@ def list_stage_runs(
         key=lambda item: run.resolved_definition.stage(item.stage_definition_id).order,
     )
     return PageResponse(
-        items=[stage_run_summary(run, item) for item in stages[offset : offset + limit]],
+        items=[
+            stage_run_summary(run, item) for item in stages[offset : offset + limit]
+        ],
         offset=offset,
         limit=limit,
         total=len(stages),

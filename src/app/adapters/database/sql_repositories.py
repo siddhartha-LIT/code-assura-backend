@@ -1,9 +1,10 @@
 """SQL-backed repository adapter for the Repositories (source-code connections) module."""
+
 from sqlalchemy.orm import Session
 
+from app.adapters.database.repositories import RepositoryModel
 from app.domain.common.identifiers import EntityId
 from app.domain.repositories.models import Repository
-from app.adapters.database.repositories import RepositoryModel
 
 
 def _to_domain(row: RepositoryModel) -> Repository:

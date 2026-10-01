@@ -1,7 +1,6 @@
-from fastapi.testclient import TestClient
-
 from app.domain.common.errors import DomainValidationError, IllegalStateTransition
 from app.main import create_app
+from fastapi.testclient import TestClient
 
 
 def assert_safe_error(response, status: int, code: str) -> None:
@@ -46,7 +45,9 @@ def test_validation_error_has_structured_details_and_no_internal_input(harness) 
 
 
 def test_not_found_conflict_and_unsupported_envelopes_are_consistent(harness) -> None:
-    missing = harness.client.get("/api/v1/projects/00000000-0000-0000-0000-000000000001")
+    missing = harness.client.get(
+        "/api/v1/projects/00000000-0000-0000-0000-000000000001"
+    )
     assert_safe_error(missing, 404, "NOT_FOUND")
 
     harness.client.post("/api/v1/projects", json={"name": "Conflict project"})

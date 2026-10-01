@@ -15,8 +15,7 @@ def step(
         "name": f"Name {step_id}",
         "order": order,
         "depends_on": depends_on or [],
-        "operation": operation
-        or {"type": "command", "argv": ["python", "--version"]},
+        "operation": operation or {"type": "command", "argv": ["python", "--version"]},
     }
 
 
@@ -133,11 +132,7 @@ INVALID_CONFIGURATIONS = [
     (
         "operation-unsupported",
         configuration(
-            stage(
-                steps=[
-                    step(operation={"type": "built-in", "argv": ["python"]})
-                ]
-            )
+            stage(steps=[step(operation={"type": "built-in", "argv": ["python"]})])
         ),
     ),
     (
@@ -146,18 +141,12 @@ INVALID_CONFIGURATIONS = [
     ),
     (
         "argv-empty",
-        configuration(
-            stage(steps=[step(operation={"type": "command", "argv": []})])
-        ),
+        configuration(stage(steps=[step(operation={"type": "command", "argv": []})])),
     ),
     (
         "argv-invalid-entry",
         configuration(
-            stage(
-                steps=[
-                    step(operation={"type": "command", "argv": ["python", 7]})
-                ]
-            )
+            stage(steps=[step(operation={"type": "command", "argv": ["python", 7]})])
         ),
     ),
     (

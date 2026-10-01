@@ -1,11 +1,10 @@
-from dataclasses import dataclass
 import sys
+from dataclasses import dataclass
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.adapters.execution import LocalProcessExecutor, LocalRunWorkspace
 from app.adapters.memory.repositories import (
+    InMemoryPipelineComponentRepository,
     InMemoryPipelineConfigRepository,
     InMemoryPipelineRepository,
     InMemoryPipelineRunRepository,
@@ -17,6 +16,7 @@ from app.application.container import ApplicationContainer
 from app.application.execution import PipelineExecutionEngine, PipelineExecutionService
 from app.application.resolvers import StandardTemplateResolver
 from app.application.services import (
+    PipelineComponentService,
     PipelineConfigService,
     PipelineRunService,
     PipelineService,
@@ -24,6 +24,7 @@ from app.application.services import (
     RepositoryConnectionService,
 )
 from app.main import create_app
+from fastapi.testclient import TestClient
 
 
 @dataclass(frozen=True)
@@ -132,6 +133,7 @@ def task4_harness(tmp_path) -> Task4Harness:
     projects = InMemoryProjectRepository()
     repositories = InMemoryRepositoryConnectionRepository()
     pipelines = InMemoryPipelineRepository()
+    components = InMemoryPipelineComponentRepository()
     configs = InMemoryPipelineConfigRepository()
     definitions = InMemoryResolvedDefinitionRepository()
     runs = InMemoryPipelineRunRepository()
@@ -142,6 +144,7 @@ def task4_harness(tmp_path) -> Task4Harness:
         pipeline_configs=PipelineConfigService(
             configs, definitions, pipelines, StandardTemplateResolver()
         ),
+        pipeline_components=PipelineComponentService(components, pipelines),
         pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
         pipeline_execution=PipelineExecutionService(
             runs,

@@ -8,4 +8,3 @@ class DomainValidationError(DomainError, ValueError):
 
 class IllegalStateTransition(DomainError, ValueError):
     """Raised when an execution status transition is not permitted."""
-

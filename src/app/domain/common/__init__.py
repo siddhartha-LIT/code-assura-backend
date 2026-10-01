@@ -7,4 +7,3 @@ __all__ = [
     "IllegalStateTransition",
     "new_entity_id",
 ]
-

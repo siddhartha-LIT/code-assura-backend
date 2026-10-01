@@ -4,10 +4,9 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app.adapters.execution import LocalRunWorkspace
 from app.adapters.memory.repositories import (
+    InMemoryPipelineComponentRepository,
     InMemoryPipelineConfigRepository,
     InMemoryPipelineRepository,
     InMemoryPipelineRunRepository,
@@ -23,6 +22,7 @@ from app.application.execution import (
 )
 from app.application.resolvers import StandardTemplateResolver
 from app.application.services import (
+    PipelineComponentService,
     PipelineConfigService,
     PipelineRunService,
     PipelineService,
@@ -39,6 +39,7 @@ from app.domain.pipelines.models import PipelineConfigVersion, PipelineDefinitio
 from app.domain.runs.models import PipelineRun, StageRun, StepRun
 from app.domain.runs.status import ExecutionStatus
 from app.main import create_app
+from fastapi.testclient import TestClient
 
 
 def command_step(
@@ -171,15 +172,11 @@ class ExecutionApiHarness:
             PipelineDefinitionMode.STANDARD_TEMPLATE,
             stage_configuration(stages, suffix),
         )
-        definition = self.container.pipeline_configs.get_resolved_definition(
-            config.id
-        )
+        definition = self.container.pipeline_configs.get_resolved_definition(config.id)
         return pipeline, config, definition
 
 
-def stage_configuration(
-    stages: tuple[StageDefinition, ...], suffix: str
-) -> dict:
+def stage_configuration(stages: tuple[StageDefinition, ...], suffix: str) -> dict:
     return {
         "suffix": suffix,
         "stages": [
@@ -212,6 +209,7 @@ def execution_api_harness(tmp_path) -> ExecutionApiHarness:
     projects = InMemoryProjectRepository()
     repositories = InMemoryRepositoryConnectionRepository()
     pipelines = InMemoryPipelineRepository()
+    components = InMemoryPipelineComponentRepository()
     configs = InMemoryPipelineConfigRepository()
     definitions = InMemoryResolvedDefinitionRepository()
     runs = InMemoryPipelineRunRepository()
@@ -223,6 +221,7 @@ def execution_api_harness(tmp_path) -> ExecutionApiHarness:
         pipeline_configs=PipelineConfigService(
             configs, definitions, pipelines, StandardTemplateResolver()
         ),
+        pipeline_components=PipelineComponentService(components, pipelines),
         pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
         pipeline_execution=PipelineExecutionService(
             runs,

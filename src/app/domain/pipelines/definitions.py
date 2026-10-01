@@ -55,9 +55,7 @@ class StepDefinition:
         require_text(self.step_id, "step definition id")
         require_text(self.name, "step definition name")
         require_non_negative(self.order, "step definition order")
-        if not isinstance(
-            self.operation, (BuiltInActionReference, ControlledCommand)
-        ):
+        if not isinstance(self.operation, (BuiltInActionReference, ControlledCommand)):
             raise DomainValidationError("step operation is not supported")
 
 
@@ -74,7 +72,9 @@ class StageDefinition:
         require_text(self.name, "stage definition name")
         require_non_negative(self.order, "stage definition order")
         if not self.steps:
-            raise DomainValidationError("stage definition must contain at least one step")
+            raise DomainValidationError(
+                "stage definition must contain at least one step"
+            )
         require_unique((step.step_id for step in self.steps), "step definition ids")
         require_unique((step.order for step in self.steps), "step definition orders")
         validate_dependency_graph(

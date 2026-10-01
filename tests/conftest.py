@@ -2,7 +2,6 @@ from collections.abc import Callable
 from uuid import uuid4
 
 import pytest
-
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,
     ResolvedPipelineDefinition,
@@ -103,4 +102,3 @@ def run_factory() -> Callable[..., PipelineRun]:
         )
 
     return make_run
-

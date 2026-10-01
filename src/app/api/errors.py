@@ -11,7 +11,9 @@ from app.application.errors import (
 from app.domain.common.errors import DomainValidationError, IllegalStateTransition
 
 
-def _response(status_code: int, code: str, message: str, details: list[dict] | None = None) -> JSONResponse:
+def _response(
+    status_code: int, code: str, message: str, details: list[dict] | None = None
+) -> JSONResponse:
     content: dict[str, object] = {"error": {"code": code, "message": message}}
     if details is not None:
         content["error"]["details"] = details  # type: ignore[index]

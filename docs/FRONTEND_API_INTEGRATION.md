@@ -96,6 +96,30 @@ All endpoints are relative to the base URL of your API (e.g., `http://localhost:
 
 ---
 
+## Step 2a. Configure a CI Pipeline Component
+
+After creating a project pipeline named `CI pipeline`, configure its first component:
+
+- **Endpoint:** `POST /ci-pipeline/component/create`
+- **Status Code:** `201 Created`
+- **Options:** `GET /ci-pipeline/component/options`
+
+Use the pipeline `id` from Step 2 as `pipeline_id`.
+
+```json
+{
+  "pipeline_id": "bbb22222-e21b-34d3-b789-426614174111",
+  "component": "backend",
+  "language": "python",
+  "framework": "FastAPI",
+  "artifact_type": "oci_container"
+}
+```
+
+The options endpoint returns enum-backed values for `component`, `language`, and `artifact_type`, including the supported component/language combinations. Currently, `backend` supports `python` and `java`; `frontend` supports `react`. Incompatible selections return `422 DOMAIN_VALIDATION_ERROR`. `framework` is a required non-empty string.
+
+The create response contains the saved component's `id`, `pipeline_id`, selections, framework, and `created_at`. To retrieve saved components, call `GET /ci-pipeline/component/{pipeline_id}`.
+
 ## Step 3. Create Repository
 
 - **Endpoint:** `POST /pipelines/{pipeline_id}/repositories`
@@ -166,6 +190,8 @@ All endpoints are relative to the base URL of your API (e.g., `http://localhost:
 | :--- | :--- |
 | `400` | Validation error (missing/invalid fields). |
 | `404` | Parent entity not found (e.g. project_id or pipeline_id doesn't exist). |
-| `409` | Conflict (e.g. duplicate pipeline name in same project). |
+| `409` | Conflict (e.g. duplicate project name or duplicate pipeline name in the same project). Project names are compared case-insensitively. |
 | `422` | Request body format is invalid. |
 | `500` | Internal server error. |
+
+For `POST /projects`, a `409 CONFLICT` means that project name already exists in the configured repository; it is not evidence that the application is using in-memory storage. This project is configured with `USE_DATABASE=true`, so it uses the SQL repository and PostgreSQL persistence.

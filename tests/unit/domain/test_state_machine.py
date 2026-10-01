@@ -1,5 +1,4 @@
 import pytest
-
 from app.domain.common.errors import IllegalStateTransition
 from app.domain.runs.state_machine import ALLOWED_TRANSITIONS, validate_transition
 from app.domain.runs.status import ExecutionStatus

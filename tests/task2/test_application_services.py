@@ -1,11 +1,12 @@
 from uuid import uuid4
 
 import pytest
-
 from app.application.errors import ConflictError, EntityNotFoundError
 
 
-def test_application_services_enforce_parent_relationships_and_conflicts(harness) -> None:
+def test_application_services_enforce_parent_relationships_and_conflicts(
+    harness,
+) -> None:
     project = harness.container.projects.create("Services", "Direct service test")
     repository = harness.container.repositories.create(
         project.id,
@@ -33,7 +34,9 @@ def test_application_services_enforce_parent_relationships_and_conflicts(harness
         harness.container.pipelines.create(uuid4(), "Orphan")
 
 
-def test_run_service_materializes_definition_without_fixed_stage_catalog(harness) -> None:
+def test_run_service_materializes_definition_without_fixed_stage_catalog(
+    harness,
+) -> None:
     seeded = harness.seed_pipeline(suffix="service-run")
     run = harness.container.pipeline_runs.create(
         seeded.pipeline_id,

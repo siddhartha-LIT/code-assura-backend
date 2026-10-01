@@ -13,7 +13,6 @@ from app.api.schemas.repositories import (
 )
 from app.application.container import ApplicationContainer
 
-
 router = APIRouter(tags=["repositories"])
 Container = Annotated[ApplicationContainer, Depends(get_container)]
 

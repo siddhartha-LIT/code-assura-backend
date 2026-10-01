@@ -26,4 +26,3 @@ TERMINAL_STATUSES = frozenset(
 SUCCESSFUL_TERMINAL_STATUSES = frozenset(
     {ExecutionStatus.PASSED, ExecutionStatus.SKIPPED}
 )
-

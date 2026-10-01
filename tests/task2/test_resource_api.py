@@ -36,14 +36,19 @@ def test_project_validation_not_found_and_conflict(harness) -> None:
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "NOT_FOUND"
 
-    assert harness.client.post("/api/v1/projects", json={"name": "Duplicate"}).status_code == 201
+    assert (
+        harness.client.post("/api/v1/projects", json={"name": "Duplicate"}).status_code
+        == 201
+    )
     duplicate = harness.client.post("/api/v1/projects", json={"name": "duplicate"})
     assert duplicate.status_code == 409
     assert duplicate.json()["error"]["code"] == "CONFLICT"
 
 
 def test_repository_create_list_detail_conflict_and_missing(harness) -> None:
-    project = harness.client.post("/api/v1/projects", json={"name": "Repo owner"}).json()
+    project = harness.client.post(
+        "/api/v1/projects", json={"name": "Repo owner"}
+    ).json()
     path = f"/api/v1/projects/{project['id']}/repositories"
     payload = {
         "provider": "generic-scm",
@@ -59,12 +64,22 @@ def test_repository_create_list_detail_conflict_and_missing(harness) -> None:
     page = harness.client.get(f"{path}?offset=0&limit=1")
     assert_page(page.json(), offset=0, limit=1, total=1)
     assert page.json()["items"][0]["full_name"] == "team/cosmos"
-    assert harness.client.get(f"/api/v1/repositories/{repository_id}").json()["default_branch"] == "trunk"
+    assert (
+        harness.client.get(f"/api/v1/repositories/{repository_id}").json()[
+            "default_branch"
+        ]
+        == "trunk"
+    )
 
     duplicate = harness.client.post(path, json={**payload, "provider": "GENERIC-SCM"})
     assert duplicate.status_code == 409
     assert duplicate.json()["error"]["code"] == "CONFLICT"
-    assert harness.client.post(f"/api/v1/projects/{uuid4()}/repositories", json=payload).status_code == 404
+    assert (
+        harness.client.post(
+            f"/api/v1/projects/{uuid4()}/repositories", json=payload
+        ).status_code
+        == 404
+    )
     assert harness.client.get(f"/api/v1/repositories/{uuid4()}").status_code == 404
 
 

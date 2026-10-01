@@ -86,9 +86,7 @@ def test_execute_endpoint_invokes_executor_persists_results_and_updates_counters
         "blocked_steps": 0,
         "running_steps": 0,
     }
-    persisted = execution_api_harness.client.get(
-        f"/api/v1/runs/{created['id']}"
-    ).json()
+    persisted = execution_api_harness.client.get(f"/api/v1/runs/{created['id']}").json()
     assert persisted == body
 
     stages = execution_api_harness.client.get(
@@ -99,8 +97,7 @@ def test_execute_endpoint_invokes_executor_persists_results_and_updates_counters
         "environment-check",
     ]
     step = execution_api_harness.client.get(
-        f"/api/v1/runs/{created['id']}/stages/"
-        "environment-check/steps/python-version"
+        f"/api/v1/runs/{created['id']}/stages/environment-check/steps/python-version"
     ).json()
     assert step["command"] == ["tool", "python-version"]
     assert step["status"] == "PASSED"
@@ -148,12 +145,11 @@ def test_execute_endpoint_maps_missing_and_illegal_state_without_traceback(
 
     pipeline, config, _ = execution_api_harness.seed(sample_stages(), "repeat")
     run_id = create_run(execution_api_harness, pipeline.id, config.id).json()["id"]
-    assert execution_api_harness.client.post(
-        f"/api/v1/runs/{run_id}/execute"
-    ).status_code == 200
-    repeated = execution_api_harness.client.post(
-        f"/api/v1/runs/{run_id}/execute"
+    assert (
+        execution_api_harness.client.post(f"/api/v1/runs/{run_id}/execute").status_code
+        == 200
     )
+    repeated = execution_api_harness.client.post(f"/api/v1/runs/{run_id}/execute")
     assert repeated.status_code == 409
     assert repeated.json()["error"]["code"] == "ILLEGAL_STATE_TRANSITION"
     assert "Traceback" not in repeated.text

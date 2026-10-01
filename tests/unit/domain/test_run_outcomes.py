@@ -1,7 +1,11 @@
 from collections.abc import Callable
 
 from app.domain.runs.models import PipelineRun
-from app.domain.runs.orchestration import cancel_run, record_step_failed, record_step_passed
+from app.domain.runs.orchestration import (
+    cancel_run,
+    record_step_failed,
+    record_step_passed,
+)
 from app.domain.runs.status import ExecutionStatus
 
 

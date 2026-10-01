@@ -1,7 +1,7 @@
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from collections.abc import Callable
 
 from app.application.errors import EntityNotFoundError, UnsupportedOperationError
 from app.application.ports import (
@@ -15,7 +15,7 @@ from app.domain.pipelines.definitions import ControlledCommand, StepDefinition
 from app.domain.runs.models import PipelineRun, StageRun
 from app.domain.runs.orchestration import record_step_failed, record_step_passed
 from app.domain.runs.state_machine import transition
-from app.domain.runs.status import ExecutionStatus, SUCCESSFUL_TERMINAL_STATUSES
+from app.domain.runs.status import SUCCESSFUL_TERMINAL_STATUSES, ExecutionStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,8 +107,7 @@ class PipelineExecutionEngine:
                 for step in definition.steps
                 if step.step_id in remaining
                 and all(
-                    self._step_status(stage, dependency)
-                    in SUCCESSFUL_TERMINAL_STATUSES
+                    self._step_status(stage, dependency) in SUCCESSFUL_TERMINAL_STATUSES
                     for dependency in step.depends_on
                 )
             ]
@@ -135,7 +134,9 @@ class PipelineExecutionEngine:
     ) -> PipelineRun:
         stage = run.stage(stage_definition_id)
         step = next(
-            item for item in stage.steps if item.step_definition_id == definition.step_id
+            item
+            for item in stage.steps
+            if item.step_definition_id == definition.step_id
         )
         step = transition(step, ExecutionStatus.QUEUED)
         step = transition(step, ExecutionStatus.RUNNING)
@@ -150,7 +151,9 @@ class PipelineExecutionEngine:
         result = await self._executor.execute(operation, workspace)
         stage = run.stage(stage_definition_id)
         step = next(
-            item for item in stage.steps if item.step_definition_id == definition.step_id
+            item
+            for item in stage.steps
+            if item.step_definition_id == definition.step_id
         )
         step = replace(
             step,

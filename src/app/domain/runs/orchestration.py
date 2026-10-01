@@ -4,9 +4,9 @@ from app.domain.common.errors import DomainValidationError
 from app.domain.runs.models import PipelineRun, StageRun, StepRun
 from app.domain.runs.state_machine import can_transition, transition
 from app.domain.runs.status import (
-    ExecutionStatus,
     SUCCESSFUL_TERMINAL_STATUSES,
     TERMINAL_STATUSES,
+    ExecutionStatus,
 )
 
 
@@ -38,16 +38,12 @@ def record_step_passed(
         step_definition_id,
         ExecutionStatus.PASSED,
     )
-    if all(
-        step.status in SUCCESSFUL_TERMINAL_STATUSES
-        for step in updated_stage.steps
-    ):
+    if all(step.status in SUCCESSFUL_TERMINAL_STATUSES for step in updated_stage.steps):
         updated_stage = transition(updated_stage, ExecutionStatus.PASSED)
         updated_run = updated_run.replace_stage(updated_stage)
 
     if all(
-        stage.status in SUCCESSFUL_TERMINAL_STATUSES
-        for stage in updated_run.stages
+        stage.status in SUCCESSFUL_TERMINAL_STATUSES for stage in updated_run.stages
     ):
         updated_run = transition(updated_run, ExecutionStatus.PASSED)
     return updated_run

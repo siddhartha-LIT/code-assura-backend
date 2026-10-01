@@ -1,7 +1,6 @@
 import asyncio
 
 import pytest
-
 from app.adapters.execution import LocalProcessExecutor, LocalRunWorkspace
 from app.adapters.memory.repositories import InMemoryPipelineRunRepository
 from app.application.errors import EntityNotFoundError, UnsupportedOperationError
@@ -48,9 +47,7 @@ def test_execution_checkpoints_expose_running_and_terminal_states(
     two_stage_run, tmp_path
 ) -> None:
     snapshots = []
-    engine = PipelineExecutionEngine(
-        RecordingExecutor(), LocalRunWorkspace(tmp_path)
-    )
+    engine = PipelineExecutionEngine(RecordingExecutor(), LocalRunWorkspace(tmp_path))
 
     result = asyncio.run(engine.execute(two_stage_run, snapshots.append))
 
@@ -65,7 +62,9 @@ def test_execution_checkpoints_expose_running_and_terminal_states(
     assert result == snapshots[-1]
 
 
-def test_step_dependencies_control_order_not_step_names_or_declared_order(tmp_path) -> None:
+def test_step_dependencies_control_order_not_step_names_or_declared_order(
+    tmp_path,
+) -> None:
     run = make_run(
         (
             StageDefinition(
@@ -73,7 +72,9 @@ def test_step_dependencies_control_order_not_step_names_or_declared_order(tmp_pa
                 name="Anything Goes",
                 order=0,
                 steps=(
-                    command_step("second-by-dependency", order=1, depends_on=("first-z",)),
+                    command_step(
+                        "second-by-dependency", order=1, depends_on=("first-z",)
+                    ),
                     command_step("first-z", order=9),
                     command_step(
                         "third-final",
@@ -120,7 +121,9 @@ def test_branching_dag_executes_only_dependency_ready_stages(tmp_path) -> None:
     assert executor.calls == ["a", "c", "d", "b"]
 
 
-def test_nonzero_step_failure_fails_stage_and_run_and_blocks_downstream(tmp_path) -> None:
+def test_nonzero_step_failure_fails_stage_and_run_and_blocks_downstream(
+    tmp_path,
+) -> None:
     executor = RecordingExecutor(failing_step="python-version")
     stages = (
         StageDefinition(
@@ -176,7 +179,9 @@ def test_command_not_found_propagates_to_runtime_failure(tmp_path) -> None:
     assert "process start failed" in step.stderr
 
 
-def test_missing_run_and_illegal_reexecution_are_rejected(two_stage_run, tmp_path) -> None:
+def test_missing_run_and_illegal_reexecution_are_rejected(
+    two_stage_run, tmp_path
+) -> None:
     store = InMemoryPipelineRunRepository()
     service = PipelineExecutionService(
         store,

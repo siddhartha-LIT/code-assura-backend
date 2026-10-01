@@ -2,7 +2,6 @@ from dataclasses import FrozenInstanceError
 from uuid import UUID
 
 import pytest
-
 from tests.task4.conftest import valid_configuration
 
 
@@ -30,12 +29,11 @@ def test_standard_template_automatically_resolves_stores_and_reads_topology(
         "Banana Validation",
     ]
     by_id = {stage["stage_id"]: stage for stage in body["stages"]}
-    assert by_id["manager-demo-whatever"]["depends_on"] == [
-        "banana-validation"
+    assert by_id["manager-demo-whatever"]["depends_on"] == ["banana-validation"]
+    assert [step["step_id"] for step in by_id["banana-validation"]["steps"]] == [
+        "dependent-random-check",
+        "random-python-check",
     ]
-    assert [
-        step["step_id"] for step in by_id["banana-validation"]["steps"]
-    ] == ["dependent-random-check", "random-python-check"]
     assert by_id["banana-validation"]["steps"][0]["depends_on"] == [
         "random-python-check"
     ]
@@ -155,17 +153,12 @@ def test_duplicate_config_and_advanced_yaml_contracts_remain_unchanged(
 def test_resolved_definition_has_read_only_public_api(task4_harness) -> None:
     seed = task4_harness.create_pipeline("read-only")
     config = task4_harness.publish(seed, valid_configuration()).json()
-    path = (
-        f"/api/v1/pipeline-config-versions/{config['id']}/resolved-definition"
-    )
+    path = f"/api/v1/pipeline-config-versions/{config['id']}/resolved-definition"
 
     assert task4_harness.client.get(path).status_code == 200
     assert task4_harness.client.post(path, json={"stages": []}).status_code == 405
     openapi_path = (
-        "/api/v1/pipeline-config-versions/"
-        "{config_version_id}/resolved-definition"
+        "/api/v1/pipeline-config-versions/{config_version_id}/resolved-definition"
     )
-    methods = task4_harness.client.get("/openapi.json").json()["paths"][
-        openapi_path
-    ]
+    methods = task4_harness.client.get("/openapi.json").json()["paths"][openapi_path]
     assert set(methods) == {"get"}
