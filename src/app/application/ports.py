@@ -15,7 +15,7 @@ from app.domain.pipelines.definitions import (
 )
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
 from app.domain.projects.models import Project, ProjectStatus
-from app.domain.repositories.models import Repository
+from app.domain.repositories.models import Repository, RepositoryCredential
 from app.domain.runs.models import PipelineRun
 
 if TYPE_CHECKING:
@@ -39,6 +39,14 @@ class RepositoryConnectionRepositoryPort(Protocol):
     def exists_external(
         self, pipeline_id: EntityId, provider: str, external_id: str
     ) -> bool: ...
+
+
+class RepositoryCredentialRepositoryPort(Protocol):
+    def add(self, credential: RepositoryCredential) -> None: ...
+    def get(self, credential_id: EntityId) -> RepositoryCredential | None: ...
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[RepositoryCredential, ...], int]: ...
 
 
 class PipelineRepositoryPort(Protocol):

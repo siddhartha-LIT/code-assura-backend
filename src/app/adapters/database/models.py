@@ -11,7 +11,7 @@ from .pipelines import (
     ResolvedDefinitionModel,
 )
 from .projects import ProjectModel
-from .repositories import RepositoryModel
+from .repositories import RepositoryCredentialModel, RepositoryModel
 from .runs import PipelineRunModel, StageRunModel, StepRunModel
 
 __all__ = [
@@ -21,6 +21,7 @@ __all__ = [
     "PipelineModel",
     "PipelineRunModel",
     "ProjectModel",
+    "RepositoryCredentialModel",
     "RepositoryModel",
     "ResolvedDefinitionModel",
     "StageRunModel",

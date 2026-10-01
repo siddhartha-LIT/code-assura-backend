@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from uuid import UUID
 
 import pytest
+from fastapi.testclient import TestClient
+
 from app.adapters.memory.repositories import (
     InMemoryPipelineComponentRepository,
     InMemoryPipelineConfigRepository,
@@ -9,9 +11,13 @@ from app.adapters.memory.repositories import (
     InMemoryPipelineRunRepository,
     InMemoryProjectRepository,
     InMemoryRepositoryConnectionRepository,
+    InMemoryRepositoryCredentialRepository,
     InMemoryResolvedDefinitionRepository,
 )
 from app.application.container import ApplicationContainer
+from app.application.credential_encryption import CredentialCipher
+from app.application.repository_integrations import RepositoryIntegrationService
+from app.application.repository_providers import RepositoryProviderValidator
 from app.application.resolvers import StandardTemplateResolver
 from app.application.services import (
     PipelineComponentService,
@@ -27,7 +33,6 @@ from app.domain.pipelines.definitions import (
     StepDefinition,
 )
 from app.main import create_app
-from fastapi.testclient import TestClient
 
 
 @dataclass(frozen=True)
@@ -163,6 +168,7 @@ def stages_configuration(
 def harness() -> Task2Harness:
     projects = InMemoryProjectRepository()
     repositories = InMemoryRepositoryConnectionRepository()
+    credentials = InMemoryRepositoryCredentialRepository()
     pipelines = InMemoryPipelineRepository()
     components = InMemoryPipelineComponentRepository()
     configs = InMemoryPipelineConfigRepository()
@@ -177,6 +183,13 @@ def harness() -> Task2Harness:
         ),
         pipeline_components=PipelineComponentService(components, pipelines),
         pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
+        repository_integrations=RepositoryIntegrationService(
+            pipelines,
+            credentials,
+            repositories,
+            CredentialCipher("MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="),
+            RepositoryProviderValidator(),
+        ),
     )
     client = TestClient(create_app(container))
     yield Task2Harness(container=container, client=client, run_store=runs)

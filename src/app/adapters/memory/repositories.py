@@ -2,6 +2,7 @@ from dataclasses import replace
 from threading import RLock
 from typing import TypeVar
 
+from app.application.errors import ConflictError
 from app.domain.common.identifiers import EntityId
 from app.domain.pipelines.components import (
     SUPPORTED_FRAMEWORKS,
@@ -18,7 +19,7 @@ from app.domain.pipelines.components import (
 from app.domain.pipelines.definitions import ResolvedPipelineDefinition
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
 from app.domain.projects.models import Project, ProjectStatus
-from app.domain.repositories.models import Repository
+from app.domain.repositories.models import Repository, RepositoryCredential
 from app.domain.runs.models import PipelineRun
 
 T = TypeVar("T")
@@ -94,6 +95,33 @@ class InMemoryRepositoryConnectionRepository:
                 and item.external_id.strip().casefold() == external_key
                 for item in self._items.values()
             )
+
+
+class InMemoryRepositoryCredentialRepository:
+    def __init__(self) -> None:
+        self._items: dict[EntityId, RepositoryCredential] = {}
+        self._lock = RLock()
+
+    def add(self, credential: RepositoryCredential) -> None:
+        with self._lock:
+            if credential.id in self._items:
+                raise ConflictError(
+                    f"repository credential id already exists: {credential.id}"
+                )
+            self._items[credential.id] = credential
+
+    def get(self, credential_id: EntityId) -> RepositoryCredential | None:
+        with self._lock:
+            return self._items.get(credential_id)
+
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[RepositoryCredential, ...], int]:
+        with self._lock:
+            items = [
+                item for item in self._items.values() if item.pipeline_id == pipeline_id
+            ]
+            return _page(items, offset, limit)
 
 
 class InMemoryPipelineRepository:

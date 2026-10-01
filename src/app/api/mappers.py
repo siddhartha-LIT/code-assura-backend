@@ -61,6 +61,8 @@ def repository_summary(repository: Repository) -> RepositorySummaryResponse:
         full_name=repository.full_name,
         default_branch=repository.default_branch,
         repository_url=repository.repository_url,
+        credential_id=repository.credential_id,
+        description=repository.description,
         created_at=repository.created_at,
     )
 

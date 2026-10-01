@@ -2,10 +2,12 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.application.credential_encryption import CredentialEncryptionNotConfigured
 from app.application.errors import (
     ConflictError,
     EntityNotFoundError,
     OperationNotReadyError,
+    RepositoryProviderUnavailableError,
     UnsupportedOperationError,
 )
 from app.domain.common.errors import DomainValidationError, IllegalStateTransition
@@ -56,6 +58,18 @@ def register_exception_handlers(app: FastAPI) -> None:
         _request: Request, exc: UnsupportedOperationError
     ) -> JSONResponse:
         return _response(422, "UNSUPPORTED_OPERATION", str(exc))
+
+    @app.exception_handler(RepositoryProviderUnavailableError)
+    async def provider_unavailable_handler(
+        _request: Request, exc: RepositoryProviderUnavailableError
+    ) -> JSONResponse:
+        return _response(503, "GIT_PROVIDER_UNAVAILABLE", str(exc))
+
+    @app.exception_handler(CredentialEncryptionNotConfigured)
+    async def credential_encryption_handler(
+        _request: Request, exc: CredentialEncryptionNotConfigured
+    ) -> JSONResponse:
+        return _response(503, "CREDENTIAL_ENCRYPTION_NOT_CONFIGURED", str(exc))
 
     @app.exception_handler(IllegalStateTransition)
     async def transition_handler(

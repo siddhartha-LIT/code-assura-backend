@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     # App Settings
     use_database: bool = Field(default=True, alias="USE_DATABASE")
+    credential_encryption_key: str | None = Field(
+        default=None, alias="CREDENTIAL_ENCRYPTION_KEY"
+    )
 
     # OLTP Settings
     postgres_user: str = Field(default="admin", alias="POSTGRES_USER")

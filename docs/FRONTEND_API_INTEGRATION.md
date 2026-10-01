@@ -122,6 +122,27 @@ The create response contains the saved component's `id`, `pipeline_id`, selectio
 
 ## Step 3. Create Repository
 
+- Create credentials first using `POST /pipelines/{pipeline_id}/repository-credentials`.
+- The request field `credential_name` is the user-provided readable label, such as `github-ci-readonly`.
+- The backend generates the credential `id` as a UUID. Save that returned UUID; it is the value required for `credential_id` when connecting the repository.
+
+### Create Credential
+
+```json
+{
+  "credential_name": "github-ci-readonly",
+  "provider": "github",
+  "username": "octocat",
+  "pat_token": "<PAT>",
+  "username_is_secret": true,
+  "description": "CI read-only access"
+}
+```
+
+The response includes both `credential_name` and the backend-generated UUID `id`; PAT and username values are never returned. The generated UUID is the repository credential reference.
+
+### Connect Repository
+
 - **Endpoint:** `POST /pipelines/{pipeline_id}/repositories`
 - **Status Code:** `201 Created`
 
@@ -135,18 +156,14 @@ The create response contains the saved component's `id`, `pipeline_id`, selectio
 
 | Field | Type | Required | Constraints |
 | :--- | :--- | :--- | :--- |
-| `provider` | `string` | Yes | e.g. "github", "gitlab". Max 500 chars. |
-| `external_id` | `string` | Yes | Repo ID from the provider. Max 500 chars. |
-| `full_name` | `string` | Yes | e.g. "org/repo-name". Max 500 chars. |
-| `default_branch` | `string` | Yes | e.g. "main". Max 500 chars. |
-| `repository_url` | `string` | No | Full URL of the repository. Max 500 chars. |
+| `provider` | `enum` | Yes | `github` or `bitbucket`; must match the credential. |
+| `credential_id` | `UUID` | Yes | The `id` returned by credential creation, not `credential_name`. |
+| `repository_url` | `string` | Yes | HTTPS repository URL on the selected provider. |
 
 ```json
 {
   "provider": "github",
-  "external_id": "987654321",
-  "full_name": "lohiya/frontend-app",
-  "default_branch": "main",
+  "credential_id": "ddd44444-e21b-34d3-b789-426614174333",
   "repository_url": "https://github.com/lohiya/frontend-app"
 }
 ```
@@ -157,11 +174,13 @@ The create response contains the saved component's `id`, `pipeline_id`, selectio
 {
   "id": "ccc33333-e21b-34d3-b789-426614174222",
   "pipeline_id": "bbb22222-e21b-34d3-b789-426614174111",
+  "credential_id": "ddd44444-e21b-34d3-b789-426614174333",
   "provider": "github",
   "external_id": "987654321",
   "full_name": "lohiya/frontend-app",
   "default_branch": "main",
   "repository_url": "https://github.com/lohiya/frontend-app",
+  "description": "Repository description from GitHub",
   "created_at": "2026-09-30T10:35:12.056Z"
 }
 ```

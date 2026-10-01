@@ -8,6 +8,8 @@ from app.api.mappers import repository_detail, repository_summary
 from app.api.schemas.common import PageResponse
 from app.api.schemas.repositories import (
     RepositoryCreateRequest,
+    RepositoryCredentialCreateRequest,
+    RepositoryCredentialResponse,
     RepositoryDetailResponse,
     RepositorySummaryResponse,
 )
@@ -28,14 +30,74 @@ def create_repository(
     container: Container,
 ) -> RepositoryDetailResponse:
     return repository_detail(
-        container.repositories.create(
+        container.repository_integrations.create_repository(
             pipeline_id=pipeline_id,
             provider=payload.provider,
-            external_id=payload.external_id,
-            full_name=payload.full_name,
-            default_branch=payload.default_branch,
+            credential_id=payload.credential_id,
             repository_url=payload.repository_url,
         )
+    )
+
+
+@router.post(
+    "/pipelines/{pipeline_id}/repository-credentials",
+    response_model=RepositoryCredentialResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_repository_credential(
+    pipeline_id: UUID,
+    payload: RepositoryCredentialCreateRequest,
+    container: Container,
+) -> RepositoryCredentialResponse:
+    credential = container.repository_integrations.create_credential(
+        pipeline_id=pipeline_id,
+        provider=payload.provider,
+        credential_name=payload.credential_name,
+        username=payload.username,
+        pat_token=payload.pat_token,
+        username_is_secret=payload.username_is_secret,
+        description=payload.description,
+    )
+    return RepositoryCredentialResponse(
+        id=credential.id,
+        pipeline_id=credential.pipeline_id,
+        provider=credential.provider,
+        credential_name=credential.credential_name,
+        username_is_secret=credential.username_is_secret,
+        description=credential.description,
+        created_at=credential.created_at,
+    )
+
+
+@router.get(
+    "/pipelines/{pipeline_id}/repository-credentials",
+    response_model=PageResponse[RepositoryCredentialResponse],
+)
+def list_repository_credentials(
+    pipeline_id: UUID,
+    container: Container,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> PageResponse[RepositoryCredentialResponse]:
+    items, total = container.repository_integrations.list_credentials(
+        pipeline_id, offset, limit
+    )
+    return PageResponse(
+        items=[
+            RepositoryCredentialResponse(
+                id=item.id,
+                pipeline_id=item.pipeline_id,
+                provider=item.provider,
+                credential_name=item.credential_name,
+                username_is_secret=item.username_is_secret,
+                description=item.description,
+                created_at=item.created_at,
+            )
+            for item in items
+        ],
+        offset=offset,
+        limit=limit,
+        total=total,
     )
 
 
