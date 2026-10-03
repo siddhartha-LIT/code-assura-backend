@@ -1,0 +1,14 @@
+from fastapi import APIRouter
+
+from app.api.v1.ci_pipeline import router as ci_pipeline_router
+from app.api.v1.pipelines import router as pipelines_router
+from app.api.v1.projects import router as projects_router
+from app.api.v1.repositories import router as repositories_router
+from app.api.v1.runs import router as runs_router
+
+router = APIRouter(prefix="/api/v1")
+router.include_router(projects_router)
+router.include_router(pipelines_router)
+router.include_router(ci_pipeline_router)
+router.include_router(runs_router)
+router.include_router(repositories_router)

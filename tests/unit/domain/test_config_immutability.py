@@ -3,26 +3,18 @@ from dataclasses import FrozenInstanceError, replace
 from uuid import uuid4
 
 import pytest
+
 from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.models import Pipeline
 from app.domain.projects.models import Project
-from app.domain.repositories.models import Repository
 from app.domain.runs.models import PipelineRun
 
 
-def test_project_repository_pipeline_relationships_use_stable_ids() -> None:
+def test_project_pipeline_relationship_uses_stable_ids() -> None:
     project = Project(name="Inventory")
-    repository = Repository(
-        project_id=project.id,
-        provider="github",
-        external_id="123",
-        full_name="example/inventory",
-        default_branch="main",
-    )
-    pipeline = Pipeline(repository_id=repository.id, name="Inventory CI")
+    pipeline = Pipeline(project_id=project.id, name="Inventory CI")
 
-    assert repository.project_id == project.id
-    assert pipeline.repository_id == repository.id
+    assert pipeline.project_id == project.id
 
 
 def test_run_permanently_references_immutable_config_and_definition(

@@ -15,7 +15,7 @@ In your wizard-like interface, you will call these three endpoints sequentially:
 2. Create the Pipeline (linked to the Project)
 3. Create the Repository (linked to the Pipeline)
 
-All endpoints are relative to the base URL of your API (e.g., `http://localhost:8000/v1`).
+All endpoints are relative to the backend base URL `http://localhost:8000/api/v1`.
 
 ---
 
@@ -112,13 +112,18 @@ Use the pipeline `id` from Step 2 as `pipeline_id`.
   "component": "backend",
   "language": "python",
   "framework": "FastAPI",
-  "artifact_type": "oci_container"
+  "artifact_type": "oci_container",
+  "database": "PostgreSQL",
+  "migration_tool": "Alembic",
+  "language_version": "3.13"
 }
 ```
 
 The options endpoint returns enum-backed values for `component`, `language`, and `artifact_type`, including the supported component/language combinations. Currently, `backend` supports `python` and `java`; `frontend` supports `react`. Incompatible selections return `422 DOMAIN_VALIDATION_ERROR`. `framework` is a required non-empty string.
 
-The create response contains the saved component's `id`, `pipeline_id`, selections, framework, and `created_at`. To retrieve saved components, call `GET /ci-pipeline/component/{pipeline_id}`.
+`language_version` is the runtime version the CI pipeline runs on (for `react` it is the Node.js major version). Populate the dropdown from `language_versions_by_language[language]` (newest first) and preselect `default_language_versions[language]`. The field is optional; when omitted, the language's default is stored. A version not supported for the selected language returns `422 DOMAIN_VALIDATION_ERROR`.
+
+The create response contains the saved component's `id`, `pipeline_id`, selections, framework, `language_version`, and `created_at`. To retrieve saved components, call `GET /ci-pipeline/component/{pipeline_id}`.
 
 ## Step 3. Create Repository
 

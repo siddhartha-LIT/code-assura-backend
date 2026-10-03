@@ -2,7 +2,8 @@ from dataclasses import FrozenInstanceError
 from uuid import uuid4
 
 import pytest
-from app.application.errors import ConflictError
+
+from app.core.exceptions import ConflictError
 from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,
@@ -114,7 +115,10 @@ def test_resolved_definition_read_preserves_arbitrary_topology(harness) -> None:
 
 def test_resolved_definition_is_not_frontend_authorable(harness) -> None:
     seeded = harness.seed_pipeline(suffix="read-only")
-    path = f"/api/v1/pipeline-config-versions/{seeded.config_version_id}/resolved-definition"
+    path = (
+        f"/api/v1/pipeline-config-versions/{seeded.config_version_id}"
+        "/resolved-definition"
+    )
     assert harness.client.get(path).status_code == 200
     assert harness.client.post(path, json={"stages": []}).status_code == 405
     methods = harness.client.get("/openapi.json").json()["paths"][

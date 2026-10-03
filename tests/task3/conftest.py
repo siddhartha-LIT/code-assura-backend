@@ -4,30 +4,16 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from app.adapters.execution import LocalRunWorkspace
-from app.adapters.memory.repositories import (
+from fastapi.testclient import TestClient
+
+from app.core.container import ApplicationContainer
+from app.crud.memory import (
     InMemoryPipelineComponentRepository,
     InMemoryPipelineConfigRepository,
     InMemoryPipelineRepository,
     InMemoryPipelineRunRepository,
     InMemoryProjectRepository,
-    InMemoryRepositoryConnectionRepository,
     InMemoryResolvedDefinitionRepository,
-)
-from app.application.container import ApplicationContainer
-from app.application.execution import (
-    CommandExecutionResult,
-    PipelineExecutionEngine,
-    PipelineExecutionService,
-)
-from app.application.resolvers import StandardTemplateResolver
-from app.application.services import (
-    PipelineComponentService,
-    PipelineConfigService,
-    PipelineRunService,
-    PipelineService,
-    ProjectService,
-    RepositoryConnectionService,
 )
 from app.domain.pipelines.definitions import (
     ControlledCommand,
@@ -35,11 +21,27 @@ from app.domain.pipelines.definitions import (
     StageDefinition,
     StepDefinition,
 )
-from app.domain.pipelines.models import PipelineConfigVersion, PipelineDefinitionMode
+from app.domain.pipelines.models import (
+    PipelineConfigVersion,
+    PipelineDefinitionMode,
+)
 from app.domain.runs.models import PipelineRun, StageRun, StepRun
 from app.domain.runs.status import ExecutionStatus
 from app.main import create_app
-from fastapi.testclient import TestClient
+from app.services import (
+    PipelineComponentService,
+    PipelineConfigService,
+    PipelineRunService,
+    PipelineService,
+    ProjectService,
+)
+from app.services.execution import LocalRunWorkspace
+from app.services.execution.engine import (
+    CommandExecutionResult,
+    PipelineExecutionEngine,
+    PipelineExecutionService,
+)
+from app.services.resolvers import StandardTemplateResolver
 
 
 def command_step(
@@ -157,15 +159,8 @@ class ExecutionApiHarness:
 
     def seed(self, stages: tuple[StageDefinition, ...], suffix: str = "api"):
         project = self.container.projects.create(f"Task 3 {suffix}")
-        repository = self.container.repositories.create(
-            project.id,
-            "generic-scm",
-            f"task3-{suffix}",
-            f"team/task3-{suffix}",
-            "main",
-        )
         pipeline = self.container.pipelines.create(
-            repository.id, f"Task 3 Pipeline {suffix}"
+            project.id, f"Task 3 Pipeline {suffix}"
         )
         config = self.container.pipeline_configs.publish(
             pipeline.id,
@@ -207,7 +202,6 @@ def stage_configuration(stages: tuple[StageDefinition, ...], suffix: str) -> dic
 @pytest.fixture
 def execution_api_harness(tmp_path) -> ExecutionApiHarness:
     projects = InMemoryProjectRepository()
-    repositories = InMemoryRepositoryConnectionRepository()
     pipelines = InMemoryPipelineRepository()
     components = InMemoryPipelineComponentRepository()
     configs = InMemoryPipelineConfigRepository()
@@ -216,8 +210,7 @@ def execution_api_harness(tmp_path) -> ExecutionApiHarness:
     executor = RecordingExecutor()
     container = ApplicationContainer(
         projects=ProjectService(projects),
-        repositories=RepositoryConnectionService(repositories, projects),
-        pipelines=PipelineService(pipelines, repositories),
+        pipelines=PipelineService(pipelines, projects),
         pipeline_configs=PipelineConfigService(
             configs, definitions, pipelines, StandardTemplateResolver()
         ),

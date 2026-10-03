@@ -2,6 +2,7 @@ from collections.abc import Callable
 from uuid import uuid4
 
 import pytest
+
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,
     ResolvedPipelineDefinition,

@@ -1,6 +1,10 @@
-from app.domain.common.errors import DomainValidationError, IllegalStateTransition
-from app.main import create_app
 from fastapi.testclient import TestClient
+
+from app.domain.common.errors import (
+    DomainValidationError,
+    IllegalStateTransition,
+)
+from app.main import create_app
 
 
 def assert_safe_error(response, status: int, code: str) -> None:

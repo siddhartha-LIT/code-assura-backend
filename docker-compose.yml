@@ -1,25 +1,41 @@
-version: '3.8'
+# Full local stack: databases, migrations and the backend.
+#   docker compose up --build             -> everything, API on http://localhost:8000
+#   docker compose up -d oltp-db olap-db  -> databases only (run the app natively)
+# Values come from the root .env (see .env.example).
+
+x-backend-env: &backend-env
+  POSTGRES_HOST: oltp-db
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ${POSTGRES_USER:-admin}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+  POSTGRES_DB: ${POSTGRES_DB:-devsecops}
+  USE_DATABASE: "true"
+  CLICKHOUSE_HOST: olap-db
+  CLICKHOUSE_PORT: "8123"
+  CLICKHOUSE_USER: ${CLICKHOUSE_USER:-admin}
+  CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-password}
+  CLICKHOUSE_DB: ${CLICKHOUSE_DB:-devsecops_olap}
+  CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?set CREDENTIAL_ENCRYPTION_KEY in .env}
 
 services:
-  # OLTP Database - PostgreSQL
+  # --- Data stores -----------------------------------------------------------
   oltp-db:
     image: postgres:15
     container_name: devsecops-oltp
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
-      POSTGRES_DB: ${POSTGRES_DB:-devsecops_oltp}
+      POSTGRES_DB: ${POSTGRES_DB:-devsecops}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - oltp_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-admin} -d ${POSTGRES_DB:-devsecops_oltp}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
-  # OLAP Database - ClickHouse
   olap-db:
     image: clickhouse/clickhouse-server
     container_name: devsecops-olap
@@ -28,15 +44,36 @@ services:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-admin}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-password}
     ports:
-      - "8123:8123" # HTTP port
-      - "9000:9000" # Native client port
+      - "8123:8123"
+      - "9000:9000"
     volumes:
       - olap_data:/var/lib/clickhouse
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "localhost:8123/ping"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+
+  # --- One-shot migrations ---------------------------------------------------
+  migrate:
+    image: devsecops/backend:local
+    build: .
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-env
+    depends_on:
+      oltp-db:
+        condition: service_healthy
+
+  # --- Backend -----------------------------------------------------------------
+  backend:
+    image: devsecops/backend:local
+    build: .
+    environment: *backend-env
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   oltp_data:

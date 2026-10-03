@@ -1,10 +1,12 @@
 import asyncio
 
 import pytest
-from app.adapters.execution import LocalProcessExecutor, LocalRunWorkspace
-from app.adapters.memory.repositories import InMemoryPipelineRunRepository
-from app.application.errors import EntityNotFoundError, UnsupportedOperationError
-from app.application.execution import PipelineExecutionEngine, PipelineExecutionService
+
+from app.core.exceptions import (
+    EntityNotFoundError,
+    UnsupportedOperationError,
+)
+from app.crud.memory import InMemoryPipelineRunRepository
 from app.domain.common.errors import IllegalStateTransition
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,
@@ -12,6 +14,11 @@ from app.domain.pipelines.definitions import (
     StepDefinition,
 )
 from app.domain.runs.status import ExecutionStatus
+from app.services.execution import LocalProcessExecutor, LocalRunWorkspace
+from app.services.execution.engine import (
+    PipelineExecutionEngine,
+    PipelineExecutionService,
+)
 from tests.task3.conftest import RecordingExecutor, command_step, make_run
 
 

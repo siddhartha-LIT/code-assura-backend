@@ -1,1 +1,0 @@
-Repository Integration Service database migrations are independent from the parent backend. From this directory run `alembic upgrade head` after configuring REPOSITORY_DATABASE_URL.

@@ -2,9 +2,10 @@ import asyncio
 import sys
 
 import pytest
-from app.adapters.execution.local_process import LocalProcessExecutor
+
 from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.definitions import ControlledCommand
+from app.services.execution.local_process import LocalProcessExecutor
 
 
 def execute(command: ControlledCommand, workspace):
@@ -19,7 +20,8 @@ def test_simple_command_captures_stdout_stderr_exit_code_and_timestamps(
             (
                 sys.executable,
                 "-c",
-                "import sys; print('real stdout'); print('real stderr', file=sys.stderr)",
+                "import sys; print('real stdout'); "
+                "print('real stderr', file=sys.stderr)",
             )
         ),
         tmp_path,

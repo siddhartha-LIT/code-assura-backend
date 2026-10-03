@@ -1,10 +1,22 @@
+# DevSecOps backend dependencies (pinned).
+#   pip install -r requirements.txt
+
+# Web framework
 fastapi==0.136.1
-uvicorn==0.47.0
+uvicorn[standard]==0.47.0
 pydantic==2.13.2
+pydantic-settings==2.8.0
+
+# Database
 sqlalchemy==2.0.49
 alembic==1.18.4
-pytest==9.1.1
-httpx==0.28.1
 psycopg2-binary==2.9.9
 clickhouse-connect==0.8.20
-pydantic-settings==2.8.0
+
+# Git integration: PAT encryption and GitHub/Bitbucket API calls
+cryptography==45.0.7
+httpx==0.28.1
+
+# Tooling
+pytest==9.1.1
+ruff

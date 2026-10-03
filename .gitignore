@@ -25,3 +25,16 @@ venv/
 *.log
 .idea/
 .vscode/
+
+# Local SQLite leftovers
+*.db
+
+# Secrets: keys and certificates never go in git (use .env / Key Vault)
+*.pem
+*.key
+*.pfx
+secrets/
+
+# Runtime file storage and local scratch output
+uploads/
+scratch/

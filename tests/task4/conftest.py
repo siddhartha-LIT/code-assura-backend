@@ -2,35 +2,36 @@ import sys
 from dataclasses import dataclass
 
 import pytest
-from app.adapters.execution import LocalProcessExecutor, LocalRunWorkspace
-from app.adapters.memory.repositories import (
+from fastapi.testclient import TestClient
+
+from app.core.container import ApplicationContainer
+from app.crud.memory import (
     InMemoryPipelineComponentRepository,
     InMemoryPipelineConfigRepository,
     InMemoryPipelineRepository,
     InMemoryPipelineRunRepository,
     InMemoryProjectRepository,
-    InMemoryRepositoryConnectionRepository,
     InMemoryResolvedDefinitionRepository,
 )
-from app.application.container import ApplicationContainer
-from app.application.execution import PipelineExecutionEngine, PipelineExecutionService
-from app.application.resolvers import StandardTemplateResolver
-from app.application.services import (
+from app.main import create_app
+from app.services import (
     PipelineComponentService,
     PipelineConfigService,
     PipelineRunService,
     PipelineService,
     ProjectService,
-    RepositoryConnectionService,
 )
-from app.main import create_app
-from fastapi.testclient import TestClient
+from app.services.execution import LocalProcessExecutor, LocalRunWorkspace
+from app.services.execution.engine import (
+    PipelineExecutionEngine,
+    PipelineExecutionService,
+)
+from app.services.resolvers import StandardTemplateResolver
 
 
 @dataclass(frozen=True)
 class PipelineSeed:
     project_id: str
-    repository_id: str
     pipeline_id: str
 
 
@@ -44,20 +45,11 @@ class Task4Harness:
             "/api/v1/projects",
             json={"name": f"Task 4 Project {suffix}"},
         ).json()
-        repository = self.client.post(
-            f"/api/v1/projects/{project['id']}/repositories",
-            json={
-                "provider": "generic-scm",
-                "external_id": f"task4-{suffix}",
-                "full_name": f"team/task4-{suffix}",
-                "default_branch": "main",
-            },
-        ).json()
         pipeline = self.client.post(
-            f"/api/v1/repositories/{repository['id']}/pipelines",
+            f"/api/v1/projects/{project['id']}/pipelines",
             json={"name": f"Task 4 Pipeline {suffix}"},
         ).json()
-        return PipelineSeed(project["id"], repository["id"], pipeline["id"])
+        return PipelineSeed(project["id"], pipeline["id"])
 
     def publish(self, seed: PipelineSeed, configuration: dict):
         return self.client.post(
@@ -131,7 +123,6 @@ def valid_configuration() -> dict:
 @pytest.fixture
 def task4_harness(tmp_path) -> Task4Harness:
     projects = InMemoryProjectRepository()
-    repositories = InMemoryRepositoryConnectionRepository()
     pipelines = InMemoryPipelineRepository()
     components = InMemoryPipelineComponentRepository()
     configs = InMemoryPipelineConfigRepository()
@@ -139,8 +130,7 @@ def task4_harness(tmp_path) -> Task4Harness:
     runs = InMemoryPipelineRunRepository()
     container = ApplicationContainer(
         projects=ProjectService(projects),
-        repositories=RepositoryConnectionService(repositories, projects),
-        pipelines=PipelineService(pipelines, repositories),
+        pipelines=PipelineService(pipelines, projects),
         pipeline_configs=PipelineConfigService(
             configs, definitions, pipelines, StandardTemplateResolver()
         ),

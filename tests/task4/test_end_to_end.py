@@ -1,3 +1,5 @@
+import sys
+
 from tests.task4.conftest import valid_configuration
 
 
@@ -60,7 +62,8 @@ def test_normal_api_flow_auto_resolves_then_executes_real_commands(
     assert all(step["started_at"] for step in steps.values())
     assert all(step["finished_at"] for step in steps.values())
     assert all(step["duration_seconds"] >= 0 for step in steps.values())
-    assert "Python 3.12" in steps["random-python-check"]["stdout"]
+    expected = f"Python {sys.version_info.major}.{sys.version_info.minor}"
+    assert expected in steps["random-python-check"]["stdout"]
     assert steps["execution-proof"]["stdout"].strip() == "real pipeline works"
     assert all(step["stderr"] == "" for step in steps.values())
 

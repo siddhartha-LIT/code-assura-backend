@@ -3,6 +3,7 @@ from dataclasses import FrozenInstanceError
 from uuid import uuid4
 
 import pytest
+
 from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,

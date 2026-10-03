@@ -2,6 +2,7 @@ from dataclasses import FrozenInstanceError
 from uuid import UUID
 
 import pytest
+
 from tests.task4.conftest import valid_configuration
 
 

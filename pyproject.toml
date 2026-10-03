@@ -1,21 +1,26 @@
-[build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+# Project metadata and tool settings. Dependencies live in requirements.txt.
 
 [project]
-name = "sdlc-backend"
+name = "devsecops-backend"
 version = "0.1.0"
-description = "Control-plane foundation for the internal DevSecOps platform"
+description = "DevSecOps CI/CD platform backend"
 requires-python = ">=3.11"
-dependencies = ["fastapi", "uvicorn", "sqlalchemy", "alembic", "psycopg2-binary"]
 
-[project.optional-dependencies]
-test = ["httpx", "pytest"]
-
-[tool.setuptools.packages.find]
-where = ["src"]
-
+# --- pytest -------------------------------------------------------------------
 [tool.pytest.ini_options]
-addopts = "-q"
-pythonpath = ["src"]
+addopts = "-q --import-mode=importlib"
+pythonpath = ["."]
 testpaths = ["tests"]
+
+# --- ruff: one lint/format standard ------------------------------------------
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+src = [".", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]  # FastAPI dependency defaults
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]

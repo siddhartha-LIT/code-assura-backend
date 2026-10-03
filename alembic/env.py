@@ -1,44 +1,51 @@
-"""Alembic env.py — shares the same database URL as the application."""
+"""Alembic environment: one migration history for the whole backend.
 
-import os
-import sys
+Tables live in two Postgres schemas, `oltp` (projects, pipelines, runs) and
+`scm` (git credentials, repositories). The version table stays in `oltp`.
+"""
+
 from logging.config import fileConfig
 
+from sqlalchemy import engine_from_config, pool, text
+
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from app.core.config import SCM_SCHEMA
+from app.db.session import DATABASE_URL
+from app.models import Base, ScmBase
 
-# Make the project's `src` importable so we can reach the ORM models.
-sys.path.insert(
-    0, os.path.realpath(os.path.join(os.path.dirname(__file__), "..", "src"))
-)
-
-from app.adapters.database.database import DATABASE_URL
-from app.adapters.database.models import Base
-
-# Alembic Config object (provides access to .ini values).
 config = context.config
+config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 
-# Override the URL from alembic.ini with our single source of truth.
-config.set_main_option("sqlalchemy.url", DATABASE_URL)
-
-# Set up Python logging from the ini file.
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# This metadata is what Alembic uses for --autogenerate.
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, ScmBase.metadata]
+VERSION_SCHEMA = Base.metadata.schema
+OWNED_SCHEMAS = {s for s in (VERSION_SCHEMA, SCM_SCHEMA) if s}
+
+
+def include_name(name, type_, _parent_names) -> bool:
+    # Never compare against (or drop) schemas this backend does not own.
+    return type_ != "schema" or name in OWNED_SCHEMAS
+
+
+def _configure(**kwargs) -> None:
+    context.configure(
+        target_metadata=target_metadata,
+        include_schemas=True,
+        include_name=include_name,
+        version_table_schema=VERSION_SCHEMA,
+        compare_type=True,
+        **kwargs,
+    )
 
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode (emit SQL to stdout)."""
-    url = config.get_main_option("sqlalchemy.url")
-    context.configure(
-        url=url,
-        target_metadata=target_metadata,
+    _configure(
+        url=config.get_main_option("sqlalchemy.url"),
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
-        include_schemas=True,
-        version_table_schema=target_metadata.schema if target_metadata.schema else None,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -52,14 +59,10 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        context.configure(
-            connection=connection,
-            target_metadata=target_metadata,
-            include_schemas=True,
-            version_table_schema=target_metadata.schema
-            if target_metadata.schema
-            else None,
-        )
+        for schema in sorted(OWNED_SCHEMAS):
+            connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema}"))
+        connection.commit()
+        _configure(connection=connection)
         with context.begin_transaction():
             context.run_migrations()
 

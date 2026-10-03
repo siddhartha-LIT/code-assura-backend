@@ -1,0 +1,149 @@
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+from uuid import UUID
+
+from app.domain.common.identifiers import EntityId
+from app.domain.pipelines.components import (
+    ComponentFramework,
+    ComponentLanguage,
+    ComponentType,
+    MigrationTool,
+    PipelineComponent,
+)
+from app.domain.pipelines.definitions import (
+    ControlledCommand,
+    ResolvedPipelineDefinition,
+)
+from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
+from app.domain.projects.models import Project, ProjectStatus
+from app.domain.repositories.models import (
+    GitProvider,
+    Repository,
+    RepositoryCredential,
+)
+from app.domain.runs.models import PipelineRun
+
+if TYPE_CHECKING:
+    from app.services.execution.engine import CommandExecutionResult
+
+
+class ProjectRepositoryPort(Protocol):
+    def add(self, project: Project) -> None: ...
+    def get(self, project_id: EntityId) -> Project | None: ...
+    def list(self, offset: int, limit: int) -> tuple[tuple[Project, ...], int]: ...
+    def exists_name(self, name: str) -> bool: ...
+    def update_status(self, project_id: EntityId, status: ProjectStatus) -> None: ...
+
+
+class PipelineRepositoryPort(Protocol):
+    def add(self, pipeline: Pipeline) -> None: ...
+    def replace(self, pipeline: Pipeline) -> None: ...
+    def get(self, pipeline_id: EntityId) -> Pipeline | None: ...
+    def list_by_project(
+        self, project_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[Pipeline, ...], int]: ...
+    def exists_name(self, project_id: EntityId, name: str) -> bool: ...
+
+
+class PipelineComponentRepositoryPort(Protocol):
+    def add(self, component: PipelineComponent) -> None: ...
+    def options(self) -> dict[str, object]: ...
+    def default_language_version(self, language: ComponentLanguage) -> str | None: ...
+    def supports_configuration(
+        self,
+        component: ComponentType,
+        language: ComponentLanguage,
+        framework: ComponentFramework,
+        migration_tool: MigrationTool,
+        language_version: str,
+    ) -> bool: ...
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[PipelineComponent, ...], int]: ...
+
+
+class PipelineConfigRepositoryPort(Protocol):
+    def add(self, config: PipelineConfigVersion) -> None: ...
+    def get(self, config_id: EntityId) -> PipelineConfigVersion | None: ...
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[PipelineConfigVersion, ...], int]: ...
+    def next_version(self, pipeline_id: EntityId) -> int: ...
+    def exists_hash(self, pipeline_id: EntityId, content_hash: str) -> bool: ...
+
+
+class ResolvedDefinitionRepositoryPort(Protocol):
+    def add(self, definition: ResolvedPipelineDefinition) -> None: ...
+    def get_by_config_version(
+        self, config_version_id: EntityId
+    ) -> ResolvedPipelineDefinition | None: ...
+
+
+class PipelineDefinitionResolverPort(Protocol):
+    def resolve(self, config: PipelineConfigVersion) -> ResolvedPipelineDefinition: ...
+
+
+class PipelineRunRepositoryPort(Protocol):
+    def add(self, run: PipelineRun) -> None: ...
+    def replace(self, run: PipelineRun) -> None: ...
+    def get(self, run_id: EntityId) -> PipelineRun | None: ...
+    def list_by_pipeline(
+        self, pipeline_id: EntityId, offset: int, limit: int
+    ) -> tuple[tuple[PipelineRun, ...], int]: ...
+
+
+class CommandExecutorPort(Protocol):
+    async def execute(
+        self, command: ControlledCommand, workspace: Path
+    ) -> "CommandExecutionResult": ...
+
+
+class RunWorkspacePort(Protocol):
+    def prepare(self, run_id: EntityId) -> Path: ...
+
+
+# --- Git integration --------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ValidatedRepository:
+    external_id: str
+    full_name: str
+    default_branch: str
+    description: str
+
+
+class CredentialStorePort(Protocol):
+    def add(self, credential: RepositoryCredential) -> None: ...
+    def get(self, credential_id: UUID) -> RepositoryCredential | None: ...
+    def list_by_pipeline(
+        self, pipeline_id: UUID, offset: int, limit: int
+    ) -> tuple[tuple[RepositoryCredential, ...], int]: ...
+
+
+class RepositoryStorePort(Protocol):
+    # Raises ConflictError when the repository is already connected.
+    def add(self, repository: Repository) -> None: ...
+    def get(self, repository_id: UUID) -> Repository | None: ...
+    def list_by_pipeline(
+        self, pipeline_id: UUID, offset: int, limit: int
+    ) -> tuple[tuple[Repository, ...], int]: ...
+
+
+class GitProviderPort(Protocol):
+    # Raises ValueError for bad input/credentials and
+    # GitProviderUnavailableError when the provider cannot answer.
+    def validate(
+        self,
+        provider: GitProvider,
+        repository_url: str,
+        username: str,
+        pat_token: str,
+    ) -> ValidatedRepository: ...
+
+
+class PipelineDirectoryPort(Protocol):
+    """Read-only check that a pipeline exists (repositories hang off pipelines)."""
+
+    def exists(self, pipeline_id: UUID) -> bool: ...

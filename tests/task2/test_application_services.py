@@ -1,35 +1,22 @@
 from uuid import uuid4
 
 import pytest
-from app.application.errors import ConflictError, EntityNotFoundError
+
+from app.core.exceptions import ConflictError, EntityNotFoundError
 
 
 def test_application_services_enforce_parent_relationships_and_conflicts(
     harness,
 ) -> None:
     project = harness.container.projects.create("Services", "Direct service test")
-    repository = harness.container.repositories.create(
-        project.id,
-        "generic-scm",
-        "service-repo",
-        "team/service-repo",
-        "trunk",
-    )
     pipeline = harness.container.pipelines.create(
-        repository.id, "Service Pipeline", "Direct"
+        project.id, "Service Pipeline", "Direct"
     )
     assert harness.container.projects.get(project.id) is project
-    assert harness.container.repositories.get(repository.id) is repository
     assert harness.container.pipelines.get(pipeline.id) is pipeline
 
     with pytest.raises(ConflictError):
-        harness.container.repositories.create(
-            project.id,
-            "GENERIC-SCM",
-            "SERVICE-REPO",
-            "team/duplicate",
-            "trunk",
-        )
+        harness.container.projects.create("services")
     with pytest.raises(EntityNotFoundError):
         harness.container.pipelines.create(uuid4(), "Orphan")
 
