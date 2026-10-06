@@ -32,13 +32,17 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
     application.include_router(api_router)
 
     if uses_database:
-        from app.db.session import SessionLocal
+        from uuid import uuid4
+
+        from app.db.session import REQUEST_SESSION_SCOPE, SessionLocal
 
         @application.middleware("http")
         async def remove_session(request: Request, call_next):
+            scope_token = REQUEST_SESSION_SCOPE.set(uuid4())
             try:
                 return await call_next(request)
             finally:
                 SessionLocal.remove()
+                REQUEST_SESSION_SCOPE.reset(scope_token)
 
     return application

@@ -12,6 +12,7 @@ from app.crud.memory import (
     InMemoryPipelineConfigRepository,
     InMemoryPipelineRepository,
     InMemoryPipelineRunRepository,
+    InMemoryPipelineTriggerRepository,
     InMemoryProjectRepository,
     InMemoryRepositoryStore,
     InMemoryResolvedDefinitionRepository,
@@ -34,6 +35,7 @@ from app.services.repository_service import (
     RepositoryIntegrationService,
 )
 from app.services.resolvers import StandardTemplateResolver
+from app.services.trigger_service import PipelineTriggerService
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +50,7 @@ class ApplicationContainer:
     pipeline_runs: PipelineRunService | None = None
     pipeline_execution: PipelineExecutionService | None = None
     repository_integrations: RepositoryIntegrationService | None = None
+    pipeline_triggers: PipelineTriggerService | None = None
     # Resources (HTTP clients) closed on application shutdown.
     resources: tuple[Any, ...] = field(default_factory=tuple)
 
@@ -65,9 +68,17 @@ def _build(
     runs,
     credentials,
     repositories,
+    triggers,
 ) -> ApplicationContainer:
     provider_client = httpx.Client(
         timeout=httpx.Timeout(settings.upstream_timeout_seconds)
+    )
+    repository_integrations = RepositoryIntegrationService(
+        PipelineDirectory(pipelines),
+        credentials,
+        repositories,
+        CredentialCipher(settings.credential_encryption_key),
+        HttpGitProviderValidator(provider_client),
     )
     return ApplicationContainer(
         projects=ProjectService(projects),
@@ -84,12 +95,13 @@ def _build(
                 LocalRunWorkspace(Path(".pipeline-workspaces")),
             ),
         ),
-        repository_integrations=RepositoryIntegrationService(
+        repository_integrations=repository_integrations,
+        pipeline_triggers=PipelineTriggerService(
             PipelineDirectory(pipelines),
-            credentials,
             repositories,
+            triggers,
+            repository_integrations,
             CredentialCipher(settings.credential_encryption_key),
-            HttpGitProviderValidator(provider_client),
         ),
         resources=(provider_client,),
     )
@@ -106,6 +118,7 @@ def build_development_container() -> ApplicationContainer:
         InMemoryPipelineRunRepository(),
         InMemoryCredentialStore(),
         InMemoryRepositoryStore(),
+        InMemoryPipelineTriggerRepository(),
     )
 
 
@@ -120,6 +133,7 @@ def build_production_container() -> ApplicationContainer:
     from app.crud.crud_project import SqlProjectRepository
     from app.crud.crud_repository import SqlCredentialStore, SqlRepositoryStore
     from app.crud.crud_run import SqlPipelineRunRepository
+    from app.crud.crud_trigger import SqlPipelineTriggerRepository
     from app.db.session import SessionLocal
 
     return _build(
@@ -131,4 +145,5 @@ def build_production_container() -> ApplicationContainer:
         SqlPipelineRunRepository(SessionLocal),
         SqlCredentialStore(SessionLocal),
         SqlRepositoryStore(SessionLocal),
+        SqlPipelineTriggerRepository(SessionLocal),
     )

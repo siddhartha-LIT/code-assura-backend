@@ -14,6 +14,7 @@ from app.models.pipeline import (
 from app.models.project import ProjectModel
 from app.models.repository import RepositoryCredentialModel, RepositoryModel
 from app.models.run import PipelineRunModel, StageRunModel, StepRunModel
+from app.models.trigger import PipelineTriggerModel
 
 __all__ = [
     "Base",
@@ -22,6 +23,7 @@ __all__ = [
     "PipelineConfigVersionModel",
     "PipelineModel",
     "PipelineRunModel",
+    "PipelineTriggerModel",
     "ProjectModel",
     "RepositoryCredentialModel",
     "RepositoryModel",

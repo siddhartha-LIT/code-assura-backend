@@ -9,13 +9,15 @@ from app.core.container import ApplicationContainer
 from app.core.security import CredentialCipher
 from app.crud.memory import (
     InMemoryCredentialStore,
+    InMemoryPipelineTriggerRepository,
     InMemoryRepositoryStore,
     StaticPipelineDirectory,
 )
-from app.domain.repositories.models import GitProvider
+from app.domain.repositories.models import GitProvider, Repository
 from app.main import create_app
 from app.services.ports import ValidatedRepository
 from app.services.repository_service import RepositoryIntegrationService
+from app.services.trigger_service import PipelineTriggerService
 
 TEST_KEY = "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="
 
@@ -26,6 +28,8 @@ class FakeGitProvider:
 
     error: Exception | None = None
     calls: list[tuple[GitProvider, str, str, str]] = field(default_factory=list)
+    branches: tuple[str, ...] = ("main", "release/1.0")
+    branch_calls: list[tuple[Repository, str, str]] = field(default_factory=list)
 
     def validate(
         self, provider: GitProvider, repository_url: str, username: str, pat: str
@@ -41,6 +45,14 @@ class FakeGitProvider:
             description="from provider",
         )
 
+    def list_branches(
+        self, repository: Repository, username: str, pat_token: str
+    ) -> tuple[str, ...]:
+        self.branch_calls.append((repository, username, pat_token))
+        if self.error is not None:
+            raise self.error
+        return self.branches
+
 
 @dataclass
 class Harness:
@@ -48,6 +60,9 @@ class Harness:
     pipelines: StaticPipelineDirectory
     credentials: InMemoryCredentialStore
     provider: FakeGitProvider
+    repositories: InMemoryRepositoryStore
+    triggers: InMemoryPipelineTriggerRepository
+    cipher: CredentialCipher
 
     def new_pipeline(self) -> UUID:
         pipeline_id = uuid4()
@@ -75,15 +90,28 @@ class Harness:
 def harness() -> Iterator[Harness]:
     pipelines = StaticPipelineDirectory()
     credentials = InMemoryCredentialStore()
+    repositories = InMemoryRepositoryStore()
+    triggers = InMemoryPipelineTriggerRepository()
     provider = FakeGitProvider()
+    cipher = CredentialCipher(TEST_KEY)
+    repository_integrations = RepositoryIntegrationService(
+        pipelines,
+        credentials,
+        repositories,
+        cipher,
+        provider,
+    )
     container = ApplicationContainer(
-        repository_integrations=RepositoryIntegrationService(
+        repository_integrations=repository_integrations,
+        pipeline_triggers=PipelineTriggerService(
             pipelines,
-            credentials,
-            InMemoryRepositoryStore(),
-            CredentialCipher(TEST_KEY),
-            provider,
-        )
+            repositories,
+            triggers,
+            repository_integrations,
+            cipher,
+        ),
     )
     with TestClient(create_app(container)) as client:
-        yield Harness(client, pipelines, credentials, provider)
+        yield Harness(
+            client, pipelines, credentials, provider, repositories, triggers, cipher
+        )

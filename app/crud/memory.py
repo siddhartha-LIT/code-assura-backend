@@ -20,6 +20,7 @@ from app.domain.pipelines.components import (
 )
 from app.domain.pipelines.definitions import ResolvedPipelineDefinition
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
+from app.domain.pipelines.triggers import PipelineTrigger
 from app.domain.projects.models import Project, ProjectStatus
 from app.domain.repositories.models import Repository, RepositoryCredential
 from app.domain.runs.models import PipelineRun
@@ -182,6 +183,30 @@ class InMemoryPipelineComponentRepository:
             items = [
                 item for item in self._items.values() if item.pipeline_id == pipeline_id
             ]
+            return _page(items, offset, limit)
+
+
+class InMemoryPipelineTriggerRepository:
+    def __init__(self) -> None:
+        self._items: dict[UUID, PipelineTrigger] = {}
+        self._lock = RLock()
+
+    def add(self, trigger: PipelineTrigger) -> None:
+        with self._lock:
+            self._items[trigger.id] = trigger
+
+    def list_by_pipeline(
+        self, pipeline_id: UUID, offset: int, limit: int
+    ) -> tuple[tuple[PipelineTrigger, ...], int]:
+        with self._lock:
+            items = sorted(
+                (
+                    item
+                    for item in self._items.values()
+                    if item.pipeline_id == pipeline_id
+                ),
+                key=lambda item: (item.created_at, item.id),
+            )
             return _page(items, offset, limit)
 
 

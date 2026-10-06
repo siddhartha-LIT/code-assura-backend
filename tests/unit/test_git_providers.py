@@ -6,7 +6,7 @@ import pytest
 from app.core.exceptions import GitProviderUnavailableError
 from app.crud.memory import InMemoryPipelineRepository
 from app.domain.pipelines.models import Pipeline
-from app.domain.repositories.models import GitProvider
+from app.domain.repositories.models import GitProvider, Repository
 from app.services.integrations.git_providers import (
     HttpGitProviderValidator,
 )
@@ -80,6 +80,115 @@ def test_github_repository_metadata_is_returned() -> None:
         "lohiya/api",
         "main",
     )
+
+
+@pytest.mark.parametrize(
+    ("provider", "first_response", "second_response", "expected_paths"),
+    [
+        (
+            GitProvider.GITHUB,
+            [{"name": "main"}],
+            [{"name": "release/1.0"}],
+            [
+                "/repos/lohiya/api/branches",
+                "/repos/lohiya/api/branches",
+            ],
+        ),
+        (
+            GitProvider.BITBUCKET,
+            {"values": [{"name": "main"}], "next": "https://api.bitbucket.org/page/2"},
+            {"values": [{"name": "release/1.0"}], "next": None},
+            [
+                "/2.0/repositories/lohiya/api/refs/branches",
+                "/page/2",
+            ],
+        ),
+    ],
+)
+def test_repository_branches_are_paginated(
+    provider, first_response, second_response, expected_paths
+) -> None:
+    calls: list[httpx.Request] = []
+
+    def git_host(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if len(calls) == 1:
+            headers = (
+                {
+                    "Link": (
+                        '<https://api.github.com/repos/lohiya/api/branches?page=2>'
+                        '; rel="next"'
+                    )
+                }
+                if provider is GitProvider.GITHUB
+                else {}
+            )
+            return httpx.Response(200, json=first_response, headers=headers)
+        return httpx.Response(200, json=second_response)
+
+    validator = HttpGitProviderValidator(
+        httpx.Client(transport=httpx.MockTransport(git_host))
+    )
+    repository = Repository(
+        pipeline_id=uuid4(),
+        provider=provider,
+        external_id="repo-id",
+        full_name="lohiya/api",
+        default_branch="main",
+        repository_url=f"https://{provider.value}.com/lohiya/api",
+        credential_id=uuid4(),
+    )
+
+    branches = validator.list_branches(repository, "user", "pat")
+
+    assert branches == ("main", "release/1.0")
+    assert [request.url.path for request in calls] == expected_paths
+    if provider is GitProvider.GITHUB:
+        assert calls[0].headers["Authorization"] == "Bearer pat"
+    else:
+        assert calls[0].headers["Authorization"].startswith("Basic ")
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "error", "message"),
+    [
+        (
+            403,
+            {},
+            ValueError,
+            "Contents: Read permission",
+        ),
+        (
+            403,
+            {"X-RateLimit-Remaining": "0"},
+            GitProviderUnavailableError,
+            "rate limit",
+        ),
+        (401, {}, ValueError, "rejected the saved credentials"),
+    ],
+)
+def test_github_branch_lookup_reports_authentication_and_permission_errors(
+    status, headers, error, message
+) -> None:
+    validator = HttpGitProviderValidator(
+        httpx.Client(
+            transport=httpx.MockTransport(
+                lambda _request: httpx.Response(status, headers=headers)
+            )
+        )
+    )
+    repository = Repository(
+        pipeline_id=uuid4(),
+        provider=GitProvider.GITHUB,
+        external_id="repo-id",
+        full_name="lohiya/api",
+        default_branch="main",
+        repository_url="https://github.com/lohiya/api",
+        credential_id=uuid4(),
+    )
+
+    with pytest.raises(error, match=message):
+        validator.list_branches(repository, "user", "pat")
 
 
 @pytest.mark.parametrize(

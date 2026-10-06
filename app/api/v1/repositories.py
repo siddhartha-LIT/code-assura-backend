@@ -105,3 +105,8 @@ def get_repository(repository_id: UUID, container: Container) -> RepositoryRespo
     return RepositoryResponse.model_validate(
         container.repository_integrations.get_repository(repository_id)
     )
+
+
+@router.get("/repositories/{repository_id}/branches", response_model=list[str])
+def list_repository_branches(repository_id: UUID, container: Container) -> list[str]:
+    return list(container.repository_integrations.list_branches(repository_id))

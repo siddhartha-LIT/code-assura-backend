@@ -130,6 +130,29 @@ class RepositoryIntegrationService:
             raise EntityNotFoundError("repository", repository_id)
         return repository
 
+    def list_branches(self, repository_id: UUID) -> tuple[str, ...]:
+        repository = self.get_repository(repository_id)
+        credential = self._credentials.get(repository.credential_id)
+        if credential is None:
+            raise EntityNotFoundError("repository credential", repository.credential_id)
+        username = (
+            self._cipher.decrypt(credential.username_value)
+            if credential.username_is_secret
+            else credential.username_value
+        )
+        pat_token = self._cipher.decrypt(credential.encrypted_pat_token)
+        try:
+            return self._provider.list_branches(repository, username, pat_token)
+        except ValueError as exc:
+            raise DomainValidationError(str(exc)) from exc
+
+    def validate_branch(self, repository_id: UUID, branch: str) -> None:
+        branches = self.list_branches(repository_id)
+        if branch not in branches:
+            raise DomainValidationError(
+                f"Branch '{branch}' does not exist in the connected repository"
+            )
+
     def _require_pipeline(self, pipeline_id: UUID) -> None:
         if not self._pipelines.exists(pipeline_id):
             raise EntityNotFoundError("pipeline", pipeline_id)

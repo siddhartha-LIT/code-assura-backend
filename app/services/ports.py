@@ -16,6 +16,7 @@ from app.domain.pipelines.definitions import (
     ResolvedPipelineDefinition,
 )
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
+from app.domain.pipelines.triggers import PipelineTrigger
 from app.domain.projects.models import Project, ProjectStatus
 from app.domain.repositories.models import (
     GitProvider,
@@ -61,6 +62,17 @@ class PipelineComponentRepositoryPort(Protocol):
     def list_by_pipeline(
         self, pipeline_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[PipelineComponent, ...], int]: ...
+
+
+class PipelineTriggerRepositoryPort(Protocol):
+    def add(self, trigger: PipelineTrigger) -> None: ...
+    def list_by_pipeline(
+        self, pipeline_id: UUID, offset: int, limit: int
+    ) -> tuple[tuple[PipelineTrigger, ...], int]: ...
+
+
+class RepositoryBranchValidatorPort(Protocol):
+    def validate_branch(self, repository_id: UUID, branch: str) -> None: ...
 
 
 class PipelineConfigRepositoryPort(Protocol):
@@ -141,6 +153,12 @@ class GitProviderPort(Protocol):
         username: str,
         pat_token: str,
     ) -> ValidatedRepository: ...
+    def list_branches(
+        self,
+        repository: Repository,
+        username: str,
+        pat_token: str,
+    ) -> tuple[str, ...]: ...
 
 
 class PipelineDirectoryPort(Protocol):

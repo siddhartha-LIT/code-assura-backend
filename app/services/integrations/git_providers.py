@@ -1,9 +1,9 @@
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 
 from app.core.exceptions import GitProviderUnavailableError
-from app.domain.repositories.models import GitProvider
+from app.domain.repositories.models import GitProvider, Repository
 from app.services.ports import ValidatedRepository
 
 
@@ -103,3 +103,94 @@ class HttpGitProviderValidator:
             default_branch=mainbranch.get("name") or "",
             description=data.get("description") or "",
         )
+
+    def list_branches(
+        self,
+        repository: Repository,
+        username: str,
+        pat_token: str,
+    ) -> tuple[str, ...]:
+        owner, repo_name = repository.full_name.split("/", 1)
+        owner, repo_name = quote(owner, safe=""), quote(repo_name, safe="")
+        if repository.provider is GitProvider.GITHUB:
+            next_url = (
+                f"https://api.github.com/repos/{owner}/{repo_name}/branches"
+                "?per_page=100"
+            )
+            headers = {
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {pat_token}",
+                "X-GitHub-Api-Version": "2022-11-28",
+            }
+            auth = None
+            expected_host = "api.github.com"
+        else:
+            next_url = (
+                "https://api.bitbucket.org/2.0/repositories/"
+                f"{owner}/{repo_name}/refs/branches?pagelen=100"
+            )
+            headers = {"Accept": "application/json"}
+            auth = httpx.BasicAuth(username, pat_token)
+            expected_host = "api.bitbucket.org"
+
+        branches: list[str] = []
+        while next_url:
+            parsed_next = urlparse(next_url)
+            if parsed_next.scheme != "https" or parsed_next.hostname != expected_host:
+                raise GitProviderUnavailableError(
+                    "Git provider returned an invalid branch page URL"
+                )
+            try:
+                response = self._client.get(
+                    next_url,
+                    headers=headers,
+                    auth=auth,
+                    follow_redirects=False,
+                )
+            except httpx.TimeoutException as exc:
+                raise GitProviderUnavailableError(
+                    "Git provider did not respond in time"
+                ) from exc
+            except httpx.RequestError as exc:
+                raise GitProviderUnavailableError(
+                    "Could not connect to the Git provider"
+                ) from exc
+
+            if response.status_code == 401:
+                raise ValueError("Git provider rejected the saved credentials")
+            if response.status_code == 403:
+                if (
+                    repository.provider is GitProvider.GITHUB
+                    and response.headers.get("X-RateLimit-Remaining") == "0"
+                ):
+                    raise GitProviderUnavailableError(
+                        "GitHub API rate limit reached; try again later"
+                    )
+                if repository.provider is GitProvider.GITHUB:
+                    raise ValueError(
+                        "GitHub denied branch access. Grant the saved token "
+                        "Contents: Read permission for this repository"
+                    )
+                raise ValueError(
+                    "Bitbucket denied branch access. Grant the saved account "
+                    "repository read permission"
+                )
+            if response.status_code == 404:
+                raise ValueError(
+                    "Repository is not available to the saved credentials"
+                )
+            if response.status_code == 429 or response.status_code >= 500:
+                raise GitProviderUnavailableError(
+                    "Git provider is temporarily unavailable"
+                )
+            if response.status_code != 200:
+                raise ValueError("Git provider could not list repository branches")
+
+            data = response.json()
+            if repository.provider is GitProvider.GITHUB:
+                branches.extend(item["name"] for item in data)
+                next_url = response.links.get("next", {}).get("url", "")
+            else:
+                branches.extend(item["name"] for item in data.get("values", []))
+                next_url = data.get("next", "")
+        return tuple(branches)
