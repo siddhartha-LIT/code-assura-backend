@@ -1,5 +1,12 @@
 # Frontend API Integration Guide
 
+> **Compatibility notice:** parts of this endpoint reference describe the
+> earlier standard-template/Build-only workflow. The current Python flow uses
+> `POST /api/v1/pipelines/{pipeline_id}/local-runs`, backend-owned YAML, Docker
+> execution and a SOURCE-through-DEV resolved definition. Start with
+> [Current state and team setup](CURRENT_STATE_AND_TEAM_SETUP.md); source code
+> wins if this older reference conflicts with it.
+
 Complete reference for wiring the frontend to the DevSecOps backend. Every
 endpoint, request/response shape, enum and error code below is taken from the
 code in `app/api`, `app/schemas` and `app/domain`. If something here disagrees
