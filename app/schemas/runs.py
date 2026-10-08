@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.domain.runs.status import ExecutionStatus
 
@@ -17,8 +17,16 @@ class PipelineRunCreateRequest(BaseModel):
     config_version_id: UUID | None = None
     source_commit: OptionalText | None = None
     source_branch: OptionalText | None = None
+    repository_id: UUID | None = None
     trigger_type: OptionalText | None = None
     triggered_by: OptionalText | None = None
+
+
+class LocalPipelineRunCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    repository_id: UUID
+    branch: OptionalText
 
 
 class RunCountersResponse(BaseModel):
@@ -51,6 +59,7 @@ class StepRunResponse(BaseModel):
     depends_on: list[str]
     status: ExecutionStatus
     command: list[str] | None
+    image: str | None = None
     working_directory: str | None
     timeout_seconds: int | None
     started_at: datetime | None
@@ -69,6 +78,9 @@ class StageRunSummaryResponse(BaseModel):
     order: int
     depends_on: list[str]
     status: ExecutionStatus
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    duration_seconds: float | None = None
     counters: StageCountersResponse
 
 
@@ -83,9 +95,18 @@ class PipelineRunSummaryResponse(BaseModel):
     resolved_definition_id: UUID
     source_commit: str | None
     source_branch: str | None
+    repository_id: UUID | None
     trigger_type: str | None
     triggered_by: str | None
+    commit_author: str | None = None
+    commit_message: str | None = None
+    commit_timestamp: datetime | None = None
+    pull_request_number: int | None = None
+    runtime_outputs: dict[str, str] = Field(default_factory=dict)
     status: ExecutionStatus
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    duration_seconds: float | None = None
     created_at: datetime
     counters: RunCountersResponse
 

@@ -51,6 +51,8 @@ def _stage_to_domain(
         stage_definition_id=row.stage_definition_id,
         steps=steps,
         status=ExecutionStatus(row.status),
+        started_at=row.started_at,
+        finished_at=row.finished_at,
     )
 
 
@@ -91,9 +93,17 @@ def _run_to_domain(
         stages=stages,
         source_commit=run_row.source_commit,
         source_branch=run_row.source_branch,
+        repository_id=run_row.repository_id,
         trigger_type=run_row.trigger_type,
         triggered_by=run_row.triggered_by,
+        commit_author=run_row.commit_author,
+        commit_message=run_row.commit_message,
+        commit_timestamp=run_row.commit_timestamp,
+        pull_request_number=run_row.pull_request_number,
+        runtime_outputs=tuple(sorted((run_row.runtime_outputs or {}).items())),
         status=ExecutionStatus(run_row.status),
+        started_at=run_row.started_at,
+        finished_at=run_row.finished_at,
         created_at=run_row.created_at,
     )
 
@@ -111,9 +121,17 @@ def _save_run_rows(session: Session, run: PipelineRun) -> None:
         config_version_id=str(run.config_version.id),
         source_commit=run.source_commit,
         source_branch=run.source_branch,
+        repository_id=run.repository_id,
         trigger_type=run.trigger_type,
         triggered_by=run.triggered_by,
+        commit_author=run.commit_author,
+        commit_message=run.commit_message,
+        commit_timestamp=run.commit_timestamp,
+        pull_request_number=run.pull_request_number,
+        runtime_outputs=dict(run.runtime_outputs),
         status=run.status.value,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
         created_at=run.created_at,
     )
     session.add(run_row)
@@ -124,6 +142,8 @@ def _save_run_rows(session: Session, run: PipelineRun) -> None:
             pipeline_run_id=str(run.id),
             stage_definition_id=stage.stage_definition_id,
             status=stage.status.value,
+            started_at=stage.started_at,
+            finished_at=stage.finished_at,
         )
         session.add(stage_row)
 

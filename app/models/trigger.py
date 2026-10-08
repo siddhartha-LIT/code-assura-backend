@@ -44,3 +44,15 @@ class PipelineTriggerModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+
+
+class GitHubWebhookDeliveryModel(Base):
+    __tablename__ = "github_webhook_deliveries"
+
+    delivery_key: Mapped[str] = mapped_column(String(512), primary_key=True)
+    pipeline_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("pipelines.id"), nullable=False
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

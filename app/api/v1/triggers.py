@@ -42,7 +42,11 @@ def trigger_options(provider: GitProvider | None = None) -> dict[str, list[str]]
     if provider is None or provider is GitProvider.GITHUB:
         content_types.append(WebhookContentType.FORM_URL_ENCODED.value)
     return {
-        "trigger_types": [trigger_type.value for trigger_type in TriggerType],
+        "trigger_types": (
+            ["manual"]
+            if provider is GitProvider.BITBUCKET
+            else ["manual", "push", "pull_request"]
+        ),
         "content_types": content_types,
     }
 

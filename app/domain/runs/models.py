@@ -45,6 +45,8 @@ class StageRun:
     stage_definition_id: str
     steps: tuple[StepRun, ...]
     status: ExecutionStatus = ExecutionStatus.PENDING
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
     id: EntityId = field(default_factory=new_entity_id)
 
     def __post_init__(self) -> None:
@@ -77,6 +79,12 @@ class StageRun:
             raise DomainValidationError(f"unknown step run: {updated_step.id}")
         return replace(self, steps=tuple(updated_steps))
 
+    @property
+    def duration_seconds(self) -> float | None:
+        if self.started_at is None or self.finished_at is None:
+            return None
+        return (self.finished_at - self.started_at).total_seconds()
+
 
 @dataclass(frozen=True, slots=True)
 class PipelineRun:
@@ -86,9 +94,17 @@ class PipelineRun:
     stages: tuple[StageRun, ...]
     source_commit: str | None = None
     source_branch: str | None = None
+    repository_id: EntityId | None = None
     trigger_type: str | None = None
     triggered_by: str | None = None
+    commit_author: str | None = None
+    commit_message: str | None = None
+    commit_timestamp: datetime | None = None
+    pull_request_number: int | None = None
+    runtime_outputs: tuple[tuple[str, str], ...] = ()
     status: ExecutionStatus = ExecutionStatus.PENDING
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     id: EntityId = field(default_factory=new_entity_id)
 
@@ -109,6 +125,7 @@ class PipelineRun:
             require_text(self.trigger_type, "pipeline run trigger_type")
         if self.triggered_by is not None:
             require_text(self.triggered_by, "pipeline run triggered_by")
+        require_unique((item[0] for item in self.runtime_outputs), "run output names")
         require_unique((stage.id for stage in self.stages), "stage run ids")
         require_unique(
             (stage.stage_definition_id for stage in self.stages),
@@ -141,6 +158,13 @@ class PipelineRun:
     @property
     def total_steps(self) -> int:
         return sum(len(stage.steps) for stage in self.stages)
+
+    @property
+    def duration_seconds(self) -> float | None:
+        if self.started_at is None:
+            return None
+        end = self.finished_at or datetime.now(UTC)
+        return (end - self.started_at).total_seconds()
 
     @property
     def terminal_steps(self) -> int:
@@ -186,3 +210,11 @@ class PipelineRun:
         if not found:
             raise DomainValidationError(f"unknown stage run: {updated_stage.id}")
         return replace(self, stages=tuple(updated_stages))
+
+    def output_values(self) -> dict[str, str]:
+        return dict(self.runtime_outputs)
+
+    def with_outputs(self, values: tuple[tuple[str, str], ...]) -> "PipelineRun":
+        merged = self.output_values()
+        merged.update(values)
+        return replace(self, runtime_outputs=tuple(sorted(merged.items())))

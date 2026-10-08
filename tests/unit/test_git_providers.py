@@ -1,3 +1,4 @@
+import base64
 from uuid import uuid4
 
 import httpx
@@ -201,3 +202,41 @@ def test_provider_status_codes_are_mapped(status, error) -> None:
     )
     with pytest.raises(error):
         validator.validate(GitProvider.GITHUB, "https://github.com/a/b", "u", "p")
+
+
+def test_github_branch_sha_and_pipeline_file_are_resolved_at_exact_commit() -> None:
+    calls: list[httpx.Request] = []
+    source = "version: 1\ngroups: []\n"
+
+    def github(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if "/branches/" in request.url.path:
+            return httpx.Response(200, json={"commit": {"sha": "a" * 40}})
+        return httpx.Response(
+            200,
+            json={
+                "encoding": "base64",
+                "content": base64.b64encode(source.encode()).decode(),
+            },
+        )
+
+    validator = HttpGitProviderValidator(
+        httpx.Client(transport=httpx.MockTransport(github))
+    )
+    repository = Repository(
+        pipeline_id=uuid4(),
+        provider=GitProvider.GITHUB,
+        external_id="repo-id",
+        full_name="lohiya/api",
+        default_branch="main",
+        repository_url="https://github.com/lohiya/api",
+        credential_id=uuid4(),
+    )
+
+    sha = validator.resolve_branch(repository, "feature/test", "user", "pat")
+    result = validator.read_file(repository, "pipeline.yaml", sha, "user", "pat")
+
+    assert sha == "a" * 40
+    assert result == source
+    assert calls[1].url.params["ref"] == sha
+    assert all(request.headers["Authorization"] == "Bearer pat" for request in calls)

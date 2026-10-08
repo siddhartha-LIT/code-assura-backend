@@ -1,7 +1,7 @@
 # Backend image. Build from the repository root:
 #   docker build -t devsecops-backend .
 
-FROM python:3.13-slim
+FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -9,6 +9,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
+
+# Local runner dependencies. The Docker daemon remains on the host and is
+# reached through the Compose-mounted socket.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends docker.io git ca-certificates curl \
+    && curl -fsSL -o /tmp/packages-microsoft-prod.deb https://packages.microsoft.com/config/debian/12/packages-microsoft-prod.deb \
+    && dpkg -i /tmp/packages-microsoft-prod.deb \
+    && rm /tmp/packages-microsoft-prod.deb \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends azure-cli \
+    && rm -rf /var/lib/apt/lists/*
 
 # Dependencies first: this layer is reused until requirements.txt changes.
 COPY requirements.txt .

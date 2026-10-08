@@ -49,6 +49,25 @@ def record_step_passed(
     return updated_run
 
 
+def record_step_skipped(
+    run: PipelineRun, stage_definition_id: str, step_definition_id: str
+) -> PipelineRun:
+    updated_run, updated_stage = _replace_step(
+        run,
+        stage_definition_id,
+        step_definition_id,
+        ExecutionStatus.SKIPPED,
+    )
+    if all(step.status in SUCCESSFUL_TERMINAL_STATUSES for step in updated_stage.steps):
+        updated_stage = transition(updated_stage, ExecutionStatus.PASSED)
+        updated_run = updated_run.replace_stage(updated_stage)
+    if all(
+        stage.status in SUCCESSFUL_TERMINAL_STATUSES for stage in updated_run.stages
+    ):
+        updated_run = transition(updated_run, ExecutionStatus.PASSED)
+    return updated_run
+
+
 def _dependent_stage_ids(run: PipelineRun, failed_stage_id: str) -> set[str]:
     blocked = {failed_stage_id}
     changed = True

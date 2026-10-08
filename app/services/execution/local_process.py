@@ -4,7 +4,7 @@ from pathlib import Path
 
 from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.definitions import ControlledCommand
-from app.services.execution.engine import CommandExecutionResult
+from app.services.execution.results import CommandExecutionResult
 
 
 # Runs ControlledCommand argv directly inside a managed workspace.

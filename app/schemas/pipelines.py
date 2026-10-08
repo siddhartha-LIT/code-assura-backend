@@ -54,6 +54,7 @@ class BuiltInActionResponse(BaseModel):
     kind: Literal["BUILT_IN_ACTION"] = "BUILT_IN_ACTION"
     action_name: str
     action_version: str
+    inputs: dict[str, Any] = Field(default_factory=dict)
 
 
 class ControlledCommandResponse(BaseModel):
@@ -63,14 +64,23 @@ class ControlledCommandResponse(BaseModel):
     timeout_seconds: int | None
 
 
+class ContainerCommandResponse(BaseModel):
+    kind: Literal["CONTAINER_COMMAND"] = "CONTAINER_COMMAND"
+    image: str
+    argv: list[str]
+    working_directory: str | None
+    timeout_seconds: int | None
+    mount_docker_socket: bool = False
+
+
 class StepDefinitionResponse(BaseModel):
     step_id: str
     name: str
     order: int
     depends_on: list[str]
-    operation: BuiltInActionResponse | ControlledCommandResponse = Field(
-        discriminator="kind"
-    )
+    operation: (
+        BuiltInActionResponse | ControlledCommandResponse | ContainerCommandResponse
+    ) = Field(discriminator="kind")
 
 
 class StageDefinitionResponse(BaseModel):
@@ -79,6 +89,17 @@ class StageDefinitionResponse(BaseModel):
     order: int
     depends_on: list[str]
     steps: list[StepDefinitionResponse]
+    group_id: str = "default"
+
+
+class GroupDefinitionResponse(BaseModel):
+    group_id: str
+    name: str
+    order: int
+    depends_on: list[str]
+    if_files_all: list[str] = Field(default_factory=list)
+    if_files_none: list[str] = Field(default_factory=list)
+    stages: list[StageDefinitionResponse]
 
 
 class ResolvedPipelineDefinitionResponse(BaseModel):
@@ -87,3 +108,4 @@ class ResolvedPipelineDefinitionResponse(BaseModel):
     content_hash: str
     schema_version: str
     stages: list[StageDefinitionResponse]
+    groups: list[GroupDefinitionResponse] = Field(default_factory=list)

@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
 
 from app.core.container import ApplicationContainer
 from app.core.dependencies import get_container
@@ -14,6 +14,7 @@ from app.schemas.mappers import (
     step_run_detail,
 )
 from app.schemas.runs import (
+    LocalPipelineRunCreateRequest,
     PipelineRunCreateRequest,
     PipelineRunDetailResponse,
     PipelineRunSummaryResponse,
@@ -24,6 +25,24 @@ from app.schemas.runs import (
 
 router = APIRouter(tags=["pipeline-runs"])
 Container = Annotated[ApplicationContainer, Depends(get_container)]
+
+
+@router.post(
+    "/pipelines/{pipeline_id}/local-runs",
+    response_model=PipelineRunDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_local_pipeline_run(
+    pipeline_id: UUID,
+    payload: LocalPipelineRunCreateRequest,
+    background_tasks: BackgroundTasks,
+    container: Container,
+) -> PipelineRunDetailResponse:
+    run = container.local_pipeline_runs.prepare(
+        pipeline_id, payload.repository_id, payload.branch
+    )
+    background_tasks.add_task(container.pipeline_execution.execute, run.id)
+    return pipeline_run_detail(run)
 
 
 @router.post(
@@ -41,6 +60,7 @@ def create_pipeline_run(
         config_version_id=payload.config_version_id,
         source_commit=payload.source_commit,
         source_branch=payload.source_branch,
+        repository_id=payload.repository_id,
         trigger_type=payload.trigger_type,
         triggered_by=payload.triggered_by,
     )

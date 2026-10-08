@@ -1,10 +1,12 @@
-from urllib.parse import quote, urlparse
+import base64
+from datetime import datetime
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 
 from app.core.exceptions import GitProviderUnavailableError
 from app.domain.repositories.models import GitProvider, Repository
-from app.services.ports import ValidatedRepository
+from app.services.ports import CommitMetadata, ValidatedRepository
 
 
 class HttpGitProviderValidator:
@@ -194,3 +196,178 @@ class HttpGitProviderValidator:
                 branches.extend(item["name"] for item in data.get("values", []))
                 next_url = data.get("next", "")
         return tuple(branches)
+
+    def resolve_branch(
+        self,
+        repository: Repository,
+        branch: str,
+        username: str,
+        pat_token: str,
+    ) -> str:
+        owner, repo_name = (
+            quote(part, safe="") for part in repository.full_name.split("/", 1)
+        )
+        branch_path = quote(branch, safe="")
+        if repository.provider is GitProvider.GITHUB:
+            url = (
+                f"https://api.github.com/repos/{owner}/{repo_name}/branches/"
+                f"{branch_path}"
+            )
+            response = self._get(url, self._github_headers(pat_token), None)
+            if response.status_code == 404:
+                raise ValueError(f"Branch '{branch}' does not exist in the repository")
+            self._require_success(response, "resolve the selected branch")
+            sha = response.json().get("commit", {}).get("sha")
+        else:
+            url = (
+                "https://api.bitbucket.org/2.0/repositories/"
+                f"{owner}/{repo_name}/refs/branches/{branch_path}"
+            )
+            response = self._get(
+                url,
+                {"Accept": "application/json"},
+                httpx.BasicAuth(username, pat_token),
+            )
+            if response.status_code == 404:
+                raise ValueError(f"Branch '{branch}' does not exist in the repository")
+            self._require_success(response, "resolve the selected branch")
+            sha = response.json().get("target", {}).get("hash")
+        if not isinstance(sha, str) or not sha:
+            raise GitProviderUnavailableError("Git provider returned no commit SHA")
+        return sha
+
+    def read_file(
+        self,
+        repository: Repository,
+        path: str,
+        commit_sha: str,
+        username: str,
+        pat_token: str,
+    ) -> str:
+        if path.startswith("/") or ".." in path.replace("\\", "/").split("/"):
+            raise ValueError("Repository file path is invalid")
+        owner, repo_name = (
+            quote(part, safe="") for part in repository.full_name.split("/", 1)
+        )
+        safe_path = "/".join(quote(part, safe="") for part in path.split("/"))
+        if repository.provider is GitProvider.GITHUB:
+            query = urlencode({"ref": commit_sha})
+            url = (
+                f"https://api.github.com/repos/{owner}/{repo_name}/contents/"
+                f"{safe_path}?{query}"
+            )
+            response = self._get(url, self._github_headers(pat_token), None)
+            if response.status_code == 404:
+                raise ValueError(f"{path} was not found at the selected commit")
+            self._require_success(response, f"read {path}")
+            data = response.json()
+            if data.get("encoding") != "base64" or not isinstance(
+                data.get("content"), str
+            ):
+                raise GitProviderUnavailableError(
+                    "GitHub returned an unsupported file payload"
+                )
+            content = base64.b64decode(data["content"], validate=False)
+        else:
+            url = (
+                "https://api.bitbucket.org/2.0/repositories/"
+                f"{owner}/{repo_name}/src/{quote(commit_sha, safe='')}/{safe_path}"
+            )
+            response = self._get(
+                url,
+                {"Accept": "text/plain"},
+                httpx.BasicAuth(username, pat_token),
+            )
+            if response.status_code == 404:
+                raise ValueError(f"{path} was not found at the selected commit")
+            self._require_success(response, f"read {path}")
+            content = response.content
+        try:
+            return content.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{path} must be UTF-8 text") from exc
+
+    def commit_metadata(
+        self, repository: Repository, commit_sha: str, username: str, pat_token: str
+    ) -> CommitMetadata:
+        owner, repo_name = (
+            quote(part, safe="") for part in repository.full_name.split("/", 1)
+        )
+        if repository.provider is GitProvider.GITHUB:
+            url = (
+                f"https://api.github.com/repos/{owner}/{repo_name}/commits/"
+                f"{quote(commit_sha, safe='')}"
+            )
+            response = self._get(url, self._github_headers(pat_token), None)
+            self._require_success(response, "read commit metadata")
+            data = response.json()
+            commit = data.get("commit", {})
+            author = commit.get("author") or {}
+            timestamp = author.get("date")
+            return CommitMetadata(
+                author=str(
+                    author.get("name")
+                    or (data.get("author") or {}).get("login")
+                    or ""
+                ),
+                message=str(commit.get("message") or ""),
+                timestamp=(
+                    datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+                    if timestamp
+                    else None
+                ),
+            )
+        url = (
+            "https://api.bitbucket.org/2.0/repositories/"
+            f"{owner}/{repo_name}/commit/{quote(commit_sha, safe='')}"
+        )
+        response = self._get(
+            url,
+            {"Accept": "application/json"},
+            httpx.BasicAuth(username, pat_token),
+        )
+        self._require_success(response, "read commit metadata")
+        data = response.json()
+        raw = data.get("date")
+        return CommitMetadata(
+            author=str((data.get("author") or {}).get("raw") or ""),
+            message=str(data.get("message") or ""),
+            timestamp=(
+                datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if raw
+                else None
+            ),
+        )
+
+    @staticmethod
+    def _github_headers(pat_token: str) -> dict[str, str]:
+        return {
+            "Accept": "application/vnd.github+json",
+            "Authorization": f"Bearer {pat_token}",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+
+    def _get(
+        self, url: str, headers: dict[str, str], auth: httpx.Auth | None
+    ) -> httpx.Response:
+        try:
+            return self._client.get(
+                url, headers=headers, auth=auth, follow_redirects=False
+            )
+        except httpx.TimeoutException as exc:
+            raise GitProviderUnavailableError(
+                "Git provider did not respond in time"
+            ) from exc
+        except httpx.RequestError as exc:
+            raise GitProviderUnavailableError(
+                "Could not connect to the Git provider"
+            ) from exc
+
+    @staticmethod
+    def _require_success(response: httpx.Response, operation: str) -> None:
+        if response.status_code in {401, 403}:
+            raise ValueError("Saved credentials cannot access this repository")
+        if response.status_code == 429 or response.status_code >= 500:
+            raise GitProviderUnavailableError("Git provider is temporarily unavailable")
+        if response.status_code != 200:
+            raise ValueError(f"Git provider could not {operation}")

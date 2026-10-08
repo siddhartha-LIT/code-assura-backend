@@ -6,6 +6,7 @@ from app.api.v1.projects import router as projects_router
 from app.api.v1.repositories import router as repositories_router
 from app.api.v1.runs import router as runs_router
 from app.api.v1.triggers import router as triggers_router
+from app.api.v1.webhooks import router as webhooks_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(projects_router)
@@ -14,3 +15,4 @@ router.include_router(ci_pipeline_router)
 router.include_router(runs_router)
 router.include_router(repositories_router)
 router.include_router(triggers_router)
+router.include_router(webhooks_router)

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
@@ -13,6 +14,7 @@ from app.domain.pipelines.components import (
 )
 from app.domain.pipelines.definitions import (
     ControlledCommand,
+    ContainerCommand,
     ResolvedPipelineDefinition,
 )
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
@@ -26,7 +28,7 @@ from app.domain.repositories.models import (
 from app.domain.runs.models import PipelineRun
 
 if TYPE_CHECKING:
-    from app.services.execution.engine import CommandExecutionResult
+    from app.services.execution.results import CommandExecutionResult
 
 
 class ProjectRepositoryPort(Protocol):
@@ -69,6 +71,7 @@ class PipelineTriggerRepositoryPort(Protocol):
     def list_by_pipeline(
         self, pipeline_id: UUID, offset: int, limit: int
     ) -> tuple[tuple[PipelineTrigger, ...], int]: ...
+    def claim_delivery(self, pipeline_id: UUID, delivery_key: str) -> bool: ...
 
 
 class RepositoryBranchValidatorPort(Protocol):
@@ -83,6 +86,9 @@ class PipelineConfigRepositoryPort(Protocol):
     ) -> tuple[tuple[PipelineConfigVersion, ...], int]: ...
     def next_version(self, pipeline_id: EntityId) -> int: ...
     def exists_hash(self, pipeline_id: EntityId, content_hash: str) -> bool: ...
+    def get_by_hash(
+        self, pipeline_id: EntityId, content_hash: str
+    ) -> PipelineConfigVersion | None: ...
 
 
 class ResolvedDefinitionRepositoryPort(Protocol):
@@ -107,7 +113,7 @@ class PipelineRunRepositoryPort(Protocol):
 
 class CommandExecutorPort(Protocol):
     async def execute(
-        self, command: ControlledCommand, workspace: Path
+        self, command: ControlledCommand | ContainerCommand, workspace: Path
     ) -> "CommandExecutionResult": ...
 
 
@@ -124,6 +130,13 @@ class ValidatedRepository:
     full_name: str
     default_branch: str
     description: str
+
+
+@dataclass(frozen=True, slots=True)
+class CommitMetadata:
+    author: str
+    message: str
+    timestamp: datetime | None
 
 
 class CredentialStorePort(Protocol):
@@ -159,6 +172,24 @@ class GitProviderPort(Protocol):
         username: str,
         pat_token: str,
     ) -> tuple[str, ...]: ...
+    def resolve_branch(
+        self,
+        repository: Repository,
+        branch: str,
+        username: str,
+        pat_token: str,
+    ) -> str: ...
+    def read_file(
+        self,
+        repository: Repository,
+        path: str,
+        commit_sha: str,
+        username: str,
+        pat_token: str,
+    ) -> str: ...
+    def commit_metadata(
+        self, repository: Repository, commit_sha: str, username: str, pat_token: str
+    ) -> CommitMetadata: ...
 
 
 class PipelineDirectoryPort(Protocol):

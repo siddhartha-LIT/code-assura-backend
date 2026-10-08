@@ -14,6 +14,10 @@ from app.domain.pipelines.models import (
     PipelineConfigVersion,
     PipelineDefinitionMode,
 )
+from app.services.pipeline_yaml import (
+    PIPELINE_YAML_RESOLVER_VERSION,
+    PipelineYamlResolver,
+)
 from app.services.ports import (
     PipelineConfigRepositoryPort,
     PipelineDefinitionResolverPort,
@@ -68,6 +72,51 @@ class PipelineConfigService:
 
         # Store both immutable records only after full structural and DAG
         # validation succeeds; make the config active as the final operation.
+        self._configs.add(config)
+        self._definitions.add(resolved)
+        self._pipelines.replace(replace(pipeline, current_config_version_id=config.id))
+        return config
+
+    def publish_yaml(
+        self,
+        pipeline_id: EntityId,
+        pipeline_yaml: str,
+        config_values: dict[str, Any],
+        schema_version: str = "1",
+    ) -> PipelineConfigVersion:
+        pipeline = self._pipelines.get(pipeline_id)
+        if pipeline is None:
+            raise EntityNotFoundError("pipeline", pipeline_id)
+        canonical = pipeline_yaml.replace("\r\n", "\n").strip() + "\n"
+        resolution_context = json.dumps(
+            {
+                "config_values": config_values,
+                "resolver_version": PIPELINE_YAML_RESOLVER_VERSION,
+                "schema_version": schema_version,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        content_hash = sha256(
+            f"{canonical}\x00{resolution_context}".encode()
+        ).hexdigest()
+        existing = self._configs.get_by_hash(pipeline_id, content_hash)
+        if existing is not None:
+            if pipeline.current_config_version_id != existing.id:
+                self._pipelines.replace(
+                    replace(pipeline, current_config_version_id=existing.id)
+                )
+            return existing
+        config = PipelineConfigVersion(
+            pipeline_id=pipeline_id,
+            version=self._configs.next_version(pipeline_id),
+            definition_mode=PipelineDefinitionMode.ADVANCED_DEVOPS_YAML,
+            canonical_definition=canonical,
+            content_hash=content_hash,
+            schema_version=schema_version,
+        )
+        resolved = PipelineYamlResolver(config_values).resolve(config)
         self._configs.add(config)
         self._definitions.add(resolved)
         self._pipelines.replace(replace(pipeline, current_config_version_id=config.id))

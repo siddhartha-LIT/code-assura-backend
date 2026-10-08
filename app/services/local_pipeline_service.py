@@ -1,0 +1,140 @@
+from pathlib import Path
+
+from app.core.exceptions import OperationNotReadyError
+from app.domain.common.errors import DomainValidationError
+from app.domain.common.identifiers import EntityId
+from app.domain.pipelines.components import ComponentLanguage
+from app.domain.pipelines.definitions import BuiltInActionReference
+from app.domain.runs.models import PipelineRun
+from app.services.component_service import PipelineComponentService
+from app.services.ports import CommitMetadata
+from app.services.pipeline_config_service import PipelineConfigService
+from app.services.pipeline_run_service import PipelineRunService
+from app.services.repository_service import RepositoryIntegrationService
+
+
+class LocalPipelineRunService:
+    """Prepares a durable run from a backend-owned workload template."""
+
+    def __init__(
+        self,
+        repositories: RepositoryIntegrationService,
+        components: PipelineComponentService,
+        configs: PipelineConfigService,
+        runs: PipelineRunService,
+    ) -> None:
+        self._repositories = repositories
+        self._components = components
+        self._configs = configs
+        self._runs = runs
+
+    def prepare(
+        self, pipeline_id: EntityId, repository_id: EntityId, branch: str
+    ) -> PipelineRun:
+        repository = self._repositories.get_repository(repository_id)
+        if repository.pipeline_id != pipeline_id:
+            raise DomainValidationError("repository belongs to another pipeline")
+        components, total = self._components.list(pipeline_id, 0, 100)
+        if total == 0:
+            raise OperationNotReadyError("pipeline has no component configuration")
+        component = components[-1]
+        commit_sha = self._repositories.resolve_branch(repository_id, branch)
+        commit = self._repositories.commit_metadata(repository_id, commit_sha)
+        return self.prepare_at_commit(
+            pipeline_id,
+            repository_id,
+            branch,
+            commit_sha,
+            trigger_type="MANUAL",
+            triggered_by="authenticated platform user",
+            commit=commit,
+        )
+
+    def prepare_at_commit(
+        self,
+        pipeline_id: EntityId,
+        repository_id: EntityId,
+        branch: str,
+        commit_sha: str,
+        *,
+        trigger_type: str,
+        triggered_by: str | None,
+        commit: CommitMetadata | None = None,
+        pull_request_number: int | None = None,
+    ) -> PipelineRun:
+        repository = self._repositories.get_repository(repository_id)
+        if repository.pipeline_id != pipeline_id:
+            raise DomainValidationError("repository belongs to another pipeline")
+        components, total = self._components.list(pipeline_id, 0, 100)
+        if total == 0:
+            raise OperationNotReadyError("pipeline has no component configuration")
+        component = components[-1]
+        commit = commit or self._repositories.commit_metadata(repository_id, commit_sha)
+        if component.language is not ComponentLanguage.PYTHON:
+            raise OperationNotReadyError(
+                "no backend-owned pipeline template supports language: "
+                f"{component.language.value}"
+            )
+        template_path = (
+            Path(__file__).resolve().parents[1]
+            / "templates"
+            / "python-pipeline.yaml"
+        )
+        source = template_path.read_text(encoding="utf-8")
+        config = self._configs.publish_yaml(
+            pipeline_id,
+            source,
+            {
+                "language": component.language.value,
+                "runtime_version": component.language_version,
+                "framework": component.framework.value,
+                "artifact_type": component.artifact_type.value,
+                "coverage_threshold": 0,
+            },
+        )
+        definition = self._configs.get_resolved_definition(config.id)
+        supported_actions = {
+            "source.checkout@1",
+            "container.build@1",
+            "registry.publish@1",
+            "azure.container-app.deploy@1",
+        }
+        unsupported_actions = sorted(
+            {
+                step.operation.reference
+                for stage in definition.stages
+                for step in stage.steps
+                if isinstance(step.operation, BuiltInActionReference)
+                and step.operation.reference not in supported_actions
+            }
+        )
+        if unsupported_actions:
+            raise DomainValidationError(
+                "backend template contains unsupported platform action(s): "
+                + ", ".join(unsupported_actions)
+            )
+        checkout_steps = [
+            step
+            for group in definition.groups
+            for stage in group.stages
+            for step in stage.steps
+            if isinstance(step.operation, BuiltInActionReference)
+            and step.operation.reference == "source.checkout@1"
+        ]
+        if len(checkout_steps) != 1:
+            raise DomainValidationError(
+                "backend template must contain exactly one source.checkout@1 action"
+            )
+        return self._runs.create(
+            pipeline_id=pipeline_id,
+            config_version_id=config.id,
+            repository_id=repository_id,
+            source_branch=branch,
+            source_commit=commit_sha,
+            trigger_type=trigger_type,
+            triggered_by=triggered_by,
+            commit_author=commit.author or None,
+            commit_message=commit.message or None,
+            commit_timestamp=commit.timestamp,
+            pull_request_number=pull_request_number,
+        )

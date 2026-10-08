@@ -49,6 +49,30 @@ class Settings(BaseSettings):
     upstream_timeout_seconds: float = Field(
         default=10.0, alias="UPSTREAM_TIMEOUT_SECONDS"
     )
+    pipeline_workspace_root: Path = Field(
+        default=Path(".pipeline-workspaces"), alias="PIPELINE_WORKSPACE_ROOT"
+    )
+    docker_workspace_volume: str | None = Field(
+        default=None, alias="DOCKER_WORKSPACE_VOLUME"
+    )
+    docker_command_timeout_seconds: int = Field(
+        default=900, alias="DOCKER_COMMAND_TIMEOUT_SECONDS"
+    )
+    acr_login_server: str | None = Field(default=None, alias="ACR_LOGIN_SERVER")
+    acr_repository: str | None = Field(default=None, alias="ACR_REPOSITORY")
+    azure_resource_group: str | None = Field(
+        default=None, alias="AZURE_RESOURCE_GROUP"
+    )
+    azure_container_app_name: str | None = Field(
+        default=None, alias="AZURE_CONTAINER_APP_NAME"
+    )
+    application_health_url: str | None = Field(
+        default=None, alias="APPLICATION_HEALTH_URL"
+    )
+    cors_origins: str = Field(
+        default="http://localhost:5173,http://127.0.0.1:5173",
+        alias="CORS_ORIGINS",
+    )
 
 
 settings = Settings()

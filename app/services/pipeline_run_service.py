@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from app.core.exceptions import (
     ConflictError,
     EntityNotFoundError,
@@ -32,8 +34,13 @@ class PipelineRunService:
         config_version_id: EntityId | None = None,
         source_commit: str | None = None,
         source_branch: str | None = None,
+        repository_id: EntityId | None = None,
         trigger_type: str | None = None,
         triggered_by: str | None = None,
+        commit_author: str | None = None,
+        commit_message: str | None = None,
+        commit_timestamp: datetime | None = None,
+        pull_request_number: int | None = None,
     ) -> PipelineRun:
         # Run creation materializes PENDING runtime state only. Command
         # execution starts separately through POST /runs/{run_id}/execute.
@@ -80,8 +87,13 @@ class PipelineRunService:
             stages=tuple(stage_runs),
             source_commit=source_commit,
             source_branch=source_branch,
+            repository_id=repository_id,
             trigger_type=trigger_type,
             triggered_by=triggered_by,
+            commit_author=commit_author,
+            commit_message=commit_message,
+            commit_timestamp=commit_timestamp,
+            pull_request_number=pull_request_number,
             id=run_id,
         )
         self._runs.add(run)

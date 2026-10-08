@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 from app.domain.common.identifiers import EntityId
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,
+    ContainerCommand,
     ControlledCommand,
+    GroupDefinition,
     ResolvedPipelineDefinition,
     StageDefinition,
     StepDefinition,
@@ -187,6 +189,19 @@ class SqlPipelineConfigRepository:
             is not None
         )
 
+    def get_by_hash(
+        self, pipeline_id: EntityId, content_hash: str
+    ) -> PipelineConfigVersion | None:
+        row = (
+            self._session.query(PipelineConfigVersionModel)
+            .filter(
+                PipelineConfigVersionModel.pipeline_id == str(pipeline_id),
+                PipelineConfigVersionModel.content_hash == content_hash,
+            )
+            .first()
+        )
+        return _config_to_domain(row) if row else None
+
 
 # ---------------------------------------------------------------------------
 # ResolvedPipelineDefinition
@@ -200,6 +215,7 @@ def _serialize_operation(op):
             "type": "builtin",
             "action_name": op.action_name,
             "action_version": op.action_version,
+            "inputs": dict(op.inputs),
         }
     elif isinstance(op, ControlledCommand):
         return {
@@ -207,6 +223,15 @@ def _serialize_operation(op):
             "argv": list(op.argv),
             "working_directory": op.working_directory,
             "timeout_seconds": op.timeout_seconds,
+        }
+    elif isinstance(op, ContainerCommand):
+        return {
+            "type": "container",
+            "image": op.image,
+            "argv": list(op.argv),
+            "working_directory": op.working_directory,
+            "timeout_seconds": op.timeout_seconds,
+            "mount_docker_socket": op.mount_docker_socket,
         }
     raise ValueError(f"Unsupported operation type: {type(op)}")
 
@@ -217,12 +242,22 @@ def _deserialize_operation(data: dict):
         return BuiltInActionReference(
             action_name=data["action_name"],
             action_version=data["action_version"],
+            inputs=tuple(sorted(data.get("inputs", {}).items())),
         )
     elif data["type"] == "command":
         return ControlledCommand(
             argv=tuple(data["argv"]),
             working_directory=data.get("working_directory"),
             timeout_seconds=data.get("timeout_seconds"),
+        )
+
+    elif data["type"] == "container":
+        return ContainerCommand(
+            image=data["image"],
+            argv=tuple(data["argv"]),
+            working_directory=data.get("working_directory"),
+            timeout_seconds=data.get("timeout_seconds"),
+            mount_docker_socket=data.get("mount_docker_socket", False),
         )
     raise ValueError(f"Unknown operation type: {data['type']}")
 
@@ -240,6 +275,8 @@ def _resolved_to_json(definition: ResolvedPipelineDefinition) -> str:
                     "order": step.order,
                     "operation": _serialize_operation(step.operation),
                     "depends_on": list(step.depends_on),
+                    "if_files_all": list(step.if_files_all),
+                    "if_files_none": list(step.if_files_none),
                 }
             )
         stages_data.append(
@@ -249,13 +286,25 @@ def _resolved_to_json(definition: ResolvedPipelineDefinition) -> str:
                 "order": stage.order,
                 "steps": steps_data,
                 "depends_on": list(stage.depends_on),
+                "group_id": stage.group_id,
             }
         )
+    groups_data = [
+        {
+            "group_id": group.group_id,
+            "name": group.name,
+            "order": group.order,
+            "depends_on": list(group.depends_on),
+            "stage_ids": [stage.stage_id for stage in group.stages],
+        }
+        for group in definition.groups
+    ]
     return json.dumps(
         {
             "schema_version": definition.schema_version,
             "content_hash": definition.content_hash,
             "stages": stages_data,
+            "groups": groups_data,
         }
     )
 
@@ -274,6 +323,8 @@ def _resolved_from_json(
                 order=s["order"],
                 operation=_deserialize_operation(s["operation"]),
                 depends_on=tuple(s.get("depends_on", ())),
+                if_files_all=tuple(s.get("if_files_all", ())),
+                if_files_none=tuple(s.get("if_files_none", ())),
             )
             for s in stage_data["steps"]
         )
@@ -284,13 +335,26 @@ def _resolved_from_json(
                 order=stage_data["order"],
                 steps=steps,
                 depends_on=tuple(stage_data.get("depends_on", ())),
+                group_id=stage_data.get("group_id", "default"),
             )
         )
+    stages_by_id = {stage.stage_id: stage for stage in stages}
+    groups = tuple(
+        GroupDefinition(
+            group_id=group_data["group_id"],
+            name=group_data["name"],
+            order=group_data["order"],
+            depends_on=tuple(group_data.get("depends_on", ())),
+            stages=tuple(stages_by_id[item] for item in group_data["stage_ids"]),
+        )
+        for group_data in data.get("groups", ())
+    )
     return ResolvedPipelineDefinition(
         id=EntityId(definition_id),
         config_version_id=EntityId(config_version_id),
         content_hash=data["content_hash"],
         stages=tuple(stages),
+        groups=groups,
         schema_version=data["schema_version"],
     )
 

@@ -190,6 +190,7 @@ class InMemoryPipelineTriggerRepository:
     def __init__(self) -> None:
         self._items: dict[UUID, PipelineTrigger] = {}
         self._lock = RLock()
+        self._deliveries: set[str] = set()
 
     def add(self, trigger: PipelineTrigger) -> None:
         with self._lock:
@@ -208,6 +209,14 @@ class InMemoryPipelineTriggerRepository:
                 key=lambda item: (item.created_at, item.id),
             )
             return _page(items, offset, limit)
+
+    def claim_delivery(self, pipeline_id: UUID, delivery_key: str) -> bool:
+        key = f"{pipeline_id}:{delivery_key}"
+        with self._lock:
+            if key in self._deliveries:
+                return False
+            self._deliveries.add(key)
+            return True
 
 
 class InMemoryPipelineConfigRepository:
@@ -252,6 +261,20 @@ class InMemoryPipelineConfigRepository:
             return any(
                 item.pipeline_id == pipeline_id and item.content_hash == content_hash
                 for item in self._items.values()
+            )
+
+    def get_by_hash(
+        self, pipeline_id: EntityId, content_hash: str
+    ) -> PipelineConfigVersion | None:
+        with self._lock:
+            return next(
+                (
+                    item
+                    for item in self._items.values()
+                    if item.pipeline_id == pipeline_id
+                    and item.content_hash == content_hash
+                ),
+                None,
             )
 
 

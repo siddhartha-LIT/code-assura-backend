@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from uuid import UUID
 
 from app.core.exceptions import EntityNotFoundError
@@ -9,6 +10,7 @@ from app.domain.repositories.models import (
     RepositoryCredential,
 )
 from app.services.ports import (
+    CommitMetadata,
     CredentialStorePort,
     GitProviderPort,
     PipelineDirectoryPort,
@@ -25,6 +27,13 @@ class PipelineDirectory:
 
     def exists(self, pipeline_id: UUID) -> bool:
         return self._pipelines.get(pipeline_id) is not None
+
+
+@dataclass(frozen=True, slots=True)
+class RepositoryAccess:
+    repository: Repository
+    username: str
+    pat_token: str
 
 
 class RepositoryIntegrationService:
@@ -152,6 +161,56 @@ class RepositoryIntegrationService:
             raise DomainValidationError(
                 f"Branch '{branch}' does not exist in the connected repository"
             )
+
+    def resolve_branch(self, repository_id: UUID, branch: str) -> str:
+        access = self.checkout_access(repository_id)
+        try:
+            return self._provider.resolve_branch(
+                access.repository, branch, access.username, access.pat_token
+            )
+        except ValueError as exc:
+            raise DomainValidationError(str(exc)) from exc
+
+    def read_file(self, repository_id: UUID, path: str, commit_sha: str) -> str:
+        access = self.checkout_access(repository_id)
+        try:
+            return self._provider.read_file(
+                access.repository,
+                path,
+                commit_sha,
+                access.username,
+                access.pat_token,
+            )
+        except ValueError as exc:
+            raise DomainValidationError(str(exc)) from exc
+
+    def commit_metadata(self, repository_id: UUID, commit_sha: str) -> CommitMetadata:
+        access = self.checkout_access(repository_id)
+        provider_method = getattr(self._provider, "commit_metadata", None)
+        if provider_method is None:
+            return CommitMetadata(author="", message="", timestamp=None)
+        try:
+            return provider_method(
+                access.repository, commit_sha, access.username, access.pat_token
+            )
+        except ValueError as exc:
+            raise DomainValidationError(str(exc)) from exc
+
+    def checkout_access(self, repository_id: UUID) -> RepositoryAccess:
+        repository = self.get_repository(repository_id)
+        credential = self._credentials.get(repository.credential_id)
+        if credential is None:
+            raise EntityNotFoundError("repository credential", repository.credential_id)
+        username = (
+            self._cipher.decrypt(credential.username_value)
+            if credential.username_is_secret
+            else credential.username_value
+        )
+        return RepositoryAccess(
+            repository=repository,
+            username=username,
+            pat_token=self._cipher.decrypt(credential.encrypted_pat_token),
+        )
 
     def _require_pipeline(self, pipeline_id: UUID) -> None:
         if not self._pipelines.exists(pipeline_id):

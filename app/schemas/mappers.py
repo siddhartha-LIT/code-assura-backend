@@ -1,7 +1,10 @@
 import json
 
+import yaml
+
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,
+    ContainerCommand,
     ControlledCommand,
     ResolvedPipelineDefinition,
     StageDefinition,
@@ -13,7 +16,9 @@ from app.domain.runs.models import PipelineRun, StageRun, StepRun
 from app.domain.runs.status import TERMINAL_STATUSES, ExecutionStatus
 from app.schemas.pipelines import (
     BuiltInActionResponse,
+    ContainerCommandResponse,
     ControlledCommandResponse,
+    GroupDefinitionResponse,
     PipelineConfigVersionResponse,
     PipelineDetailResponse,
     PipelineSummaryResponse,
@@ -66,12 +71,17 @@ def pipeline_detail(pipeline: Pipeline) -> PipelineDetailResponse:
 
 
 def pipeline_config(config: PipelineConfigVersion) -> PipelineConfigVersionResponse:
+    configuration = (
+        yaml.safe_load(config.canonical_definition)
+        if config.definition_mode.value == "ADVANCED_DEVOPS_YAML"
+        else json.loads(config.canonical_definition)
+    )
     return PipelineConfigVersionResponse(
         id=config.id,
         pipeline_id=config.pipeline_id,
         version=config.version,
         definition_mode=config.definition_mode,
-        configuration=json.loads(config.canonical_definition),
+        configuration=configuration,
         content_hash=config.content_hash,
         schema_version=config.schema_version,
         created_at=config.created_at,
@@ -79,11 +89,22 @@ def pipeline_config(config: PipelineConfigVersion) -> PipelineConfigVersionRespo
 
 
 def _step_definition(step: StepDefinition) -> StepDefinitionResponse:
-    operation: BuiltInActionResponse | ControlledCommandResponse
+    operation: (
+        BuiltInActionResponse | ControlledCommandResponse | ContainerCommandResponse
+    )
     if isinstance(step.operation, BuiltInActionReference):
         operation = BuiltInActionResponse(
             action_name=step.operation.action_name,
             action_version=step.operation.action_version,
+            inputs=dict(step.operation.inputs),
+        )
+    elif isinstance(step.operation, ContainerCommand):
+        operation = ContainerCommandResponse(
+            image=step.operation.image,
+            argv=list(step.operation.argv),
+            working_directory=step.operation.working_directory,
+            timeout_seconds=step.operation.timeout_seconds,
+            mount_docker_socket=step.operation.mount_docker_socket,
         )
     else:
         operation = ControlledCommandResponse(
@@ -96,6 +117,8 @@ def _step_definition(step: StepDefinition) -> StepDefinitionResponse:
         name=step.name,
         order=step.order,
         depends_on=list(step.depends_on),
+        if_files_all=list(step.if_files_all),
+        if_files_none=list(step.if_files_none),
         operation=operation,
     )
 
@@ -110,6 +133,7 @@ def _stage_definition(stage: StageDefinition) -> StageDefinitionResponse:
             _step_definition(item)
             for item in sorted(stage.steps, key=lambda value: value.order)
         ],
+        group_id=stage.group_id,
     )
 
 
@@ -124,6 +148,16 @@ def resolved_definition(
         stages=[
             _stage_definition(item)
             for item in sorted(definition.stages, key=lambda value: value.order)
+        ],
+        groups=[
+            GroupDefinitionResponse(
+                group_id=group.group_id,
+                name=group.name,
+                order=group.order,
+                depends_on=list(group.depends_on),
+                stages=[_stage_definition(stage) for stage in group.stages],
+            )
+            for group in sorted(definition.groups, key=lambda value: value.order)
         ],
     )
 
@@ -162,6 +196,11 @@ def _step_run(step_run: StepRun, step_definition: StepDefinition) -> StepRunResp
         if isinstance(step_definition.operation, ControlledCommand)
         else None
     )
+    container = (
+        step_definition.operation
+        if isinstance(step_definition.operation, ContainerCommand)
+        else None
+    )
     return StepRunResponse(
         id=step_run.id,
         stage_run_id=step_run.stage_run_id,
@@ -170,9 +209,14 @@ def _step_run(step_run: StepRun, step_definition: StepDefinition) -> StepRunResp
         order=step_definition.order,
         depends_on=list(step_definition.depends_on),
         status=step_run.status,
-        command=list(command.argv) if command else None,
-        working_directory=command.working_directory if command else None,
-        timeout_seconds=command.timeout_seconds if command else None,
+        command=list((command or container).argv) if command or container else None,
+        image=container.image if container else None,
+        working_directory=(
+            (command or container).working_directory if command or container else None
+        ),
+        timeout_seconds=(
+            (command or container).timeout_seconds if command or container else None
+        ),
         started_at=step_run.started_at,
         finished_at=step_run.finished_at,
         duration_seconds=step_run.duration_seconds,
@@ -197,6 +241,9 @@ def stage_run_detail(run: PipelineRun, stage_run: StageRun) -> StageRunDetailRes
         order=definition.order,
         depends_on=list(definition.depends_on),
         status=stage_run.status,
+        started_at=stage_run.started_at,
+        finished_at=stage_run.finished_at,
+        duration_seconds=stage_run.duration_seconds,
         counters=_stage_counters(stage_run),
         steps=steps,
     )
@@ -227,9 +274,18 @@ def pipeline_run_summary(run: PipelineRun) -> PipelineRunSummaryResponse:
         resolved_definition_id=run.resolved_definition.id,
         source_commit=run.source_commit,
         source_branch=run.source_branch,
+        repository_id=run.repository_id,
         trigger_type=run.trigger_type,
         triggered_by=run.triggered_by,
+        commit_author=run.commit_author,
+        commit_message=run.commit_message,
+        commit_timestamp=run.commit_timestamp,
+        pull_request_number=run.pull_request_number,
+        runtime_outputs=run.output_values(),
         status=run.status,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        duration_seconds=run.duration_seconds,
         created_at=run.created_at,
         counters=_run_counters(run),
     )

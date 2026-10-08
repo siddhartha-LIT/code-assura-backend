@@ -2,6 +2,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
 from app.core.config import settings
@@ -27,6 +28,17 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
         container.close()
 
     application = FastAPI(title="DevSecOps Backend", version="0.1.0", lifespan=lifespan)
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            item.strip()
+            for item in settings.cors_origins.split(",")
+            if item.strip()
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     application.state.container = container
     register_exception_handlers(application)
     application.include_router(api_router)

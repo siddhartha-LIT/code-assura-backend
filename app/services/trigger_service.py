@@ -52,6 +52,14 @@ class PipelineTriggerService:
             raise EntityNotFoundError("repository", repository_id)
         self._branch_validator.validate_branch(repository_id, branch)
         if (
+            trigger_type in {TriggerType.PUSH, TriggerType.PULL_REQUEST}
+            and repository.provider is not GitProvider.GITHUB
+        ):
+            raise DomainValidationError(
+                "push and pull-request webhook delivery is currently supported "
+                "for GitHub"
+            )
+        if (
             trigger_type is TriggerType.WEBHOOK
             and content_type == WebhookContentType.FORM_URL_ENCODED
             and repository.provider is not GitProvider.GITHUB
@@ -65,6 +73,13 @@ class PipelineTriggerService:
             if trigger_type is TriggerType.WEBHOOK
             else None
         )
+        if (
+            trigger_type in {TriggerType.PUSH, TriggerType.PULL_REQUEST}
+            and not secret_token
+        ):
+            raise DomainValidationError(
+                "GitHub push and pull-request triggers require a webhook secret"
+            )
         trigger = PipelineTrigger(
             pipeline_id=pipeline_id,
             repository_id=repository_id,

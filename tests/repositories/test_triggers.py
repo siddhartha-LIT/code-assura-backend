@@ -22,7 +22,7 @@ def test_trigger_options_match_supported_trigger_types(harness) -> None:
 
     assert response.status_code == 200
     assert response.json() == {
-        "trigger_types": ["push", "pull_request", "webhook", "manual", "schedule"],
+        "trigger_types": ["manual", "push", "pull_request"],
         "content_types": [
             "application/json",
             "application/x-www-form-urlencoded",

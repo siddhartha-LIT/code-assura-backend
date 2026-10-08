@@ -1,10 +1,11 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.domain.pipelines.triggers import PipelineTrigger, TriggerType
-from app.models.trigger import PipelineTriggerModel
+from app.models.trigger import GitHubWebhookDeliveryModel, PipelineTriggerModel
 
 
 def _to_domain(row: PipelineTriggerModel) -> PipelineTrigger:
@@ -62,3 +63,20 @@ class SqlPipelineTriggerRepository:
             .limit(limit)
         ).all()
         return tuple(_to_domain(row) for row in rows), total or 0
+
+    def claim_delivery(self, pipeline_id: UUID, delivery_key: str) -> bool:
+        from sqlalchemy.exc import IntegrityError
+
+        self._session.add(
+            GitHubWebhookDeliveryModel(
+                delivery_key=f"{pipeline_id}:{delivery_key}",
+                pipeline_id=str(pipeline_id),
+                received_at=datetime.now(UTC),
+            )
+        )
+        try:
+            self._session.commit()
+        except IntegrityError:
+            self._session.rollback()
+            return False
+        return True

@@ -1,4 +1,5 @@
-from dataclasses import replace
+from dataclasses import fields, replace
+from datetime import UTC, datetime
 from typing import TypeVar
 
 from app.domain.common.errors import IllegalStateTransition
@@ -59,4 +60,17 @@ def validate_transition(current: ExecutionStatus, target: ExecutionStatus) -> No
 
 def transition(entity: ExecutionEntity, target: ExecutionStatus) -> ExecutionEntity:
     validate_transition(entity.status, target)
-    return replace(entity, status=target)
+    changes = {"status": target}
+    field_names = {item.name for item in fields(entity)}
+    now = datetime.now(UTC)
+    if target is ExecutionStatus.RUNNING and "started_at" in field_names:
+        changes["started_at"] = getattr(entity, "started_at", None) or now
+    if target in {
+        ExecutionStatus.PASSED,
+        ExecutionStatus.FAILED,
+        ExecutionStatus.BLOCKED,
+        ExecutionStatus.CANCELLED,
+        ExecutionStatus.SKIPPED,
+    } and "finished_at" in field_names:
+        changes["finished_at"] = now
+    return replace(entity, **changes)

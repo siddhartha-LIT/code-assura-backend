@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -24,18 +23,27 @@ from app.services import (
     PipelineService,
     ProjectService,
 )
-from app.services.execution import LocalProcessExecutor, LocalRunWorkspace
+from app.services.execution import LocalCommandExecutor, LocalRunWorkspace
+from app.services.execution.actions import (
+    ActionRegistry,
+    AzureContainerAppDeployAction,
+    ContainerBuildAction,
+    RegistryPublishAction,
+    SourceCheckoutAction,
+)
 from app.services.execution.engine import (
     PipelineExecutionEngine,
     PipelineExecutionService,
 )
 from app.services.integrations.git_providers import HttpGitProviderValidator
+from app.services.local_pipeline_service import LocalPipelineRunService
 from app.services.repository_service import (
     PipelineDirectory,
     RepositoryIntegrationService,
 )
 from app.services.resolvers import StandardTemplateResolver
 from app.services.trigger_service import PipelineTriggerService
+from app.services.webhook_service import GitHubWebhookService
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +59,8 @@ class ApplicationContainer:
     pipeline_execution: PipelineExecutionService | None = None
     repository_integrations: RepositoryIntegrationService | None = None
     pipeline_triggers: PipelineTriggerService | None = None
+    local_pipeline_runs: LocalPipelineRunService | None = None
+    github_webhooks: GitHubWebhookService | None = None
     # Resources (HTTP clients) closed on application shutdown.
     resources: tuple[Any, ...] = field(default_factory=tuple)
 
@@ -80,21 +90,56 @@ def _build(
         CredentialCipher(settings.credential_encryption_key),
         HttpGitProviderValidator(provider_client),
     )
+    project_service = ProjectService(projects)
+    pipeline_service = PipelineService(pipelines, projects)
+    config_service = PipelineConfigService(
+        configs, definitions, pipelines, StandardTemplateResolver()
+    )
+    component_service = PipelineComponentService(components, pipelines)
+    run_service = PipelineRunService(runs, pipelines, configs, definitions)
+    actions = ActionRegistry()
+    actions.register("source.checkout@1", SourceCheckoutAction(repository_integrations))
+    actions.register(
+        "container.build@1",
+        ContainerBuildAction(
+            settings.docker_workspace_volume,
+            settings.acr_login_server,
+            settings.acr_repository,
+        ),
+    )
+    actions.register(
+        "registry.publish@1", RegistryPublishAction(settings.acr_login_server)
+    )
+    actions.register(
+        "azure.container-app.deploy@1",
+        AzureContainerAppDeployAction(
+            settings.azure_resource_group,
+            settings.azure_container_app_name,
+            settings.application_health_url,
+        ),
+    )
+    workspace = LocalRunWorkspace(settings.pipeline_workspace_root)
+    execution_service = PipelineExecutionService(
+        runs,
+        PipelineExecutionEngine(
+            LocalCommandExecutor(settings.docker_workspace_volume),
+            workspace,
+            actions,
+        ),
+    )
+    local_runs = LocalPipelineRunService(
+        repository_integrations,
+        component_service,
+        config_service,
+        run_service,
+    )
     return ApplicationContainer(
-        projects=ProjectService(projects),
-        pipelines=PipelineService(pipelines, projects),
-        pipeline_configs=PipelineConfigService(
-            configs, definitions, pipelines, StandardTemplateResolver()
-        ),
-        pipeline_components=PipelineComponentService(components, pipelines),
-        pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
-        pipeline_execution=PipelineExecutionService(
-            runs,
-            PipelineExecutionEngine(
-                LocalProcessExecutor(),
-                LocalRunWorkspace(Path(".pipeline-workspaces")),
-            ),
-        ),
+        projects=project_service,
+        pipelines=pipeline_service,
+        pipeline_configs=config_service,
+        pipeline_components=component_service,
+        pipeline_runs=run_service,
+        pipeline_execution=execution_service,
         repository_integrations=repository_integrations,
         pipeline_triggers=PipelineTriggerService(
             PipelineDirectory(pipelines),
@@ -102,6 +147,13 @@ def _build(
             triggers,
             repository_integrations,
             CredentialCipher(settings.credential_encryption_key),
+        ),
+        local_pipeline_runs=local_runs,
+        github_webhooks=GitHubWebhookService(
+            triggers,
+            repositories,
+            CredentialCipher(settings.credential_encryption_key),
+            local_runs,
         ),
         resources=(provider_client,),
     )

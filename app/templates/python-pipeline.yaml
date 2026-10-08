@@ -1,0 +1,286 @@
+version: 1
+groups:
+  - name: source
+    display_name: SOURCE
+    stages:
+      - name: source_metadata
+        display_name: Source Metadata
+        steps:
+          - name: record_source_metadata
+            display_name: Record Source Metadata
+            image: busybox:1.37
+            run: [printf, "repository=%s\nbranch=%s\ncommit=%s\ntrigger=%s\ntriggered_by=%s\ncommit_author=%s\ncommit_message=%s\ncommit_timestamp=%s\n", "${run.repository}", "${run.branch}", "${run.commit_sha}", "${run.trigger_type}", "${run.triggered_by}", "${run.commit_author}", "${run.commit_message}", "${run.commit_timestamp}"]
+      - name: repository_connection
+        display_name: Repository Connection
+        steps:
+          - name: confirm_repository_access
+            display_name: Confirm Repository Access
+            image: busybox:1.37
+            run: [printf, "Repository access and exact commit resolution succeeded for %s\n", "${run.repository}"]
+      - name: source_checkout
+        display_name: Source Checkout
+        steps:
+          - name: checkout_source
+            display_name: Checkout Exact Source SHA
+            uses: source.checkout@1
+      - name: trigger_identification
+        display_name: Trigger Identification
+        steps:
+          - name: identify_trigger
+            display_name: Identify Trigger
+            image: busybox:1.37
+            run: [printf, "Trigger type: %s; pull request: %s\n", "${run.trigger_type}", "${run.pull_request_number}"]
+
+  - name: validate
+    display_name: VALIDATE
+    depends_on: [source]
+    stages:
+      - name: workload_profile_validation
+        display_name: Workload Profile Validation
+        steps:
+          - name: validate_python_workload
+            display_name: Validate Python Workload
+            image: "python:${config.runtime_version}-slim"
+            run: [python, --version]
+      - name: runtime_framework_detection
+        display_name: Runtime / Framework Detection
+        steps:
+          - name: validate_python_runtime
+            display_name: Validate Configured Python Runtime
+            image: "python:${config.runtime_version}-slim"
+            run: [python, --version]
+      - name: dependency_file_validation
+        display_name: Dependency File Validation
+        steps:
+          - name: requirements_detected
+            display_name: requirements.txt Detected
+            image: busybox:1.37
+            run: [test, -f, requirements.txt]
+            if_files_all: [requirements.txt]
+          - name: pyproject_detected
+            display_name: pyproject.toml Detected
+            image: busybox:1.37
+            run: [test, -f, pyproject.toml]
+            if_files_all: [pyproject.toml]
+            if_files_none: [requirements.txt]
+          - name: setup_detected
+            display_name: setup.py Detected
+            image: busybox:1.37
+            run: [test, -f, setup.py]
+            if_files_all: [setup.py]
+            if_files_none: [requirements.txt, pyproject.toml]
+          - name: simple_python_repository
+            display_name: Simple Python Repository
+            image: busybox:1.37
+            run: [printf, "No dependency manifest found; no dependency manifest was invented.\n"]
+            if_files_none: [requirements.txt, pyproject.toml, setup.py]
+      - name: dockerfile_validation
+        display_name: Dockerfile Validation
+        steps:
+          - name: validate_application_dockerfile
+            display_name: Validate /workspace/Dockerfile
+            image: busybox:1.37
+            run: [test, -f, /workspace/Dockerfile]
+
+  - name: build
+    display_name: BUILD
+    depends_on: [validate]
+    stages:
+      - name: runtime_setup
+        display_name: Runtime Setup
+        steps:
+          - name: create_shared_virtual_environment
+            display_name: Create Shared Python Environment
+            image: "python:${config.runtime_version}-slim"
+            run: [python, -m, venv, .sdlc/venv]
+      - name: dependency_installation
+        display_name: Dependency Installation
+        steps:
+          - name: install_requirements
+            display_name: Install requirements.txt
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/python, -m, pip, install, -r, requirements.txt]
+            timeout_seconds: 900
+            if_files_all: [requirements.txt]
+          - name: install_pyproject
+            display_name: Install pyproject.toml
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/python, -m, pip, install, .]
+            timeout_seconds: 900
+            if_files_all: [pyproject.toml]
+            if_files_none: [requirements.txt]
+          - name: install_setup
+            display_name: Install setup.py
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/python, -m, pip, install, .]
+            timeout_seconds: 900
+            if_files_all: [setup.py]
+            if_files_none: [requirements.txt, pyproject.toml]
+          - name: install_quality_toolchain
+            display_name: Install Test and Python Security Tools
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/python, -m, pip, install, pytest, pytest-cov, ruff, mypy, bandit, pip-audit]
+            timeout_seconds: 900
+
+  - name: test
+    display_name: TEST
+    depends_on: [build]
+    stages:
+      - name: python_syntax
+        display_name: Python Syntax
+        steps:
+          - name: compile_python
+            display_name: Compile Python
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/python, -m, compileall, -q, .]
+      - name: ruff_lint_format
+        display_name: Ruff Lint / Format
+        steps:
+          - name: ruff_check
+            display_name: Ruff Check
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/ruff, check, .]
+          - name: ruff_format_check
+            display_name: Ruff Format Check
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/ruff, format, --check, .]
+      - name: mypy_type_check
+        display_name: Mypy Type Check
+        steps:
+          - name: mypy
+            display_name: Mypy
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/mypy, .]
+      - name: unit_tests_coverage
+        display_name: Unit Tests & Coverage
+        steps:
+          - name: pytest_coverage
+            display_name: Pytest with JUnit and Coverage
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/pytest, --junitxml=.sdlc/junit.xml, --cov=., --cov-report=xml:.sdlc/coverage.xml, "--cov-fail-under=${config.coverage_threshold}"]
+            timeout_seconds: 900
+
+  - name: security
+    display_name: SECURITY
+    depends_on: [test]
+    stages:
+      - name: gitleaks_secret_scan
+        display_name: Gitleaks Secret Scan
+        steps:
+          - name: gitleaks
+            display_name: Gitleaks
+            image: zricethezav/gitleaks:v8.24.2
+            run: [detect, --source, /workspace, --redact, --report-format, json, --report-path, /workspace/.sdlc/gitleaks.json, --no-banner]
+      - name: semgrep_sast
+        display_name: Semgrep SAST
+        steps:
+          - name: semgrep
+            display_name: Semgrep
+            image: semgrep/semgrep:1.90.0
+            run: [semgrep, scan, --config, auto, --json-output, /workspace/.sdlc/semgrep.json, /workspace]
+            timeout_seconds: 900
+      - name: bandit_python_sast
+        display_name: Bandit Python SAST
+        steps:
+          - name: bandit
+            display_name: Bandit
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/bandit, -r, ., -f, json, -o, .sdlc/bandit.json]
+      - name: pip_audit_dependency_scan
+        display_name: pip-audit Dependency Scan
+        steps:
+          - name: pip_audit
+            display_name: pip-audit
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/pip-audit, --format, json, --output, .sdlc/pip-audit.json]
+      - name: trivy_repository_scan
+        display_name: Trivy Repository Scan
+        steps:
+          - name: trivy_repository
+            display_name: Trivy Repository
+            image: aquasec/trivy:0.58.2
+            run: [fs, --exit-code, "1", --severity, HIGH,CRITICAL, --format, json, --output, /workspace/.sdlc/trivy-repository.json, /workspace]
+            timeout_seconds: 900
+
+  - name: package
+    display_name: PACKAGE
+    depends_on: [security]
+    stages:
+      - name: build_docker_image
+        display_name: Build Docker Image
+        steps:
+          - name: build_application_image
+            display_name: Build Application Dockerfile
+            uses: container.build@1
+            with:
+              context: /workspace
+              dockerfile: /workspace/Dockerfile
+      - name: trivy_image_vulnerability_scan
+        display_name: Trivy Image Vulnerability Scan
+        steps:
+          - name: trivy_built_image
+            display_name: Scan Actual Built Image
+            image: aquasec/trivy:0.58.2
+            run: [image, --exit-code, "1", --severity, HIGH,CRITICAL, --format, json, --output, /workspace/.sdlc/trivy-image.json, "${outputs.image_reference}"]
+            mount_docker_socket: true
+            timeout_seconds: 900
+      - name: generate_image_metadata
+        display_name: Generate Image Metadata
+        steps:
+          - name: record_image_metadata
+            display_name: Record Image Metadata
+            image: busybox:1.37
+            run: [printf, "run_id=%s\npipeline=%s\nrepository=%s\ncommit_sha=%s\nimage=%s\n", "${run.id}", "${run.pipeline_id}", "${run.repository}", "${run.commit_sha}", "${outputs.image_reference}"]
+      - name: push_image_acr
+        display_name: Push Image to ACR
+        steps:
+          - name: publish_image
+            display_name: Publish Image
+            uses: registry.publish@1
+      - name: capture_immutable_image_digest
+        display_name: Capture Immutable Image Digest
+        steps:
+          - name: record_image_digest
+            display_name: Record Immutable Digest
+            image: busybox:1.37
+            run: [printf, "Immutable image: %s\n", "${outputs.image_digest}"]
+
+  - name: dev
+    display_name: DEV
+    depends_on: [package]
+    stages:
+      - name: deployment_precheck
+        display_name: Deployment Precheck
+        steps:
+          - name: precheck_dev_deployment
+            display_name: Validate DEV Deployment
+            uses: azure.container-app.deploy@1
+            with: {operation: precheck}
+      - name: deploy_application
+        display_name: Deploy Application
+        steps:
+          - name: deploy_immutable_image
+            display_name: Deploy Immutable ACR Image
+            uses: azure.container-app.deploy@1
+            with: {operation: deploy, image: "${outputs.image_digest}"}
+      - name: revision_verification
+        display_name: Revision Verification
+        steps:
+          - name: verify_revision
+            display_name: Verify New ACA Revision
+            uses: azure.container-app.deploy@1
+            with: {operation: revision}
+      - name: deployment_status_validation
+        display_name: Deployment Status Validation
+        steps:
+          - name: validate_deployment_status
+            display_name: Validate Running Revision
+            uses: azure.container-app.deploy@1
+            with: {operation: status}
+      - name: health_check
+        display_name: Health Check
+        steps:
+          - name: application_health_check
+            display_name: Application Health Endpoint
+            uses: azure.container-app.deploy@1
+            with: {operation: health}
