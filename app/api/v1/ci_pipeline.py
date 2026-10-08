@@ -37,6 +37,7 @@ def create_component(
         database=payload.database,
         migration_tool=payload.migration_tool,
         language_version=payload.language_version,
+        dockerfile_directory=payload.dockerfile_directory,
     )
 
 

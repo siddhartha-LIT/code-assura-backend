@@ -50,6 +50,7 @@ def command_step(
     order: int = 0,
     depends_on: tuple[str, ...] = (),
     argv: tuple[str, ...] | None = None,
+    continue_on_error: bool = False,
 ) -> StepDefinition:
     return StepDefinition(
         step_id=step_id,
@@ -57,6 +58,7 @@ def command_step(
         order=order,
         depends_on=depends_on,
         operation=ControlledCommand(argv or ("tool", step_id)),
+        continue_on_error=continue_on_error,
     )
 
 
@@ -109,7 +111,9 @@ def make_run(
 @dataclass
 class RecordingExecutor:
     failing_step: str | None = None
+    failing_steps: set[str] | None = None
     calls: list[str] | None = None
+    last_result: CommandExecutionResult | None = None
 
     def __post_init__(self) -> None:
         self.calls = [] if self.calls is None else self.calls
@@ -120,14 +124,17 @@ class RecordingExecutor:
         step_id = command.argv[-1]
         self.calls.append(step_id)
         started = datetime.now(UTC)
-        failed = step_id == self.failing_step
-        return CommandExecutionResult(
-            stdout="" if failed else f"completed {step_id}\n",
+        failed = step_id == self.failing_step or step_id in (
+            self.failing_steps or set()
+        )
+        self.last_result = CommandExecutionResult(
+            stdout=f"partial {step_id}\n" if failed else f"completed {step_id}\n",
             stderr=f"failed {step_id}\n" if failed else "",
             exit_code=9 if failed else 0,
             started_at=started,
             finished_at=datetime.now(UTC),
         )
+        return self.last_result
 
 
 @pytest.fixture

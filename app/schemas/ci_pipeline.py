@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from app.domain.pipelines.components import (
     ArtifactType,
@@ -12,6 +12,7 @@ from app.domain.pipelines.components import (
     DatabaseType,
     MigrationTool,
 )
+from app.domain.pipelines.paths import validate_dockerfile_directory
 from app.domain.pipelines.triggers import TriggerType, WebhookContentType
 
 
@@ -29,6 +30,12 @@ class PipelineComponentCreateRequest(BaseModel):
     language_version: str | None = Field(
         default=None, max_length=20, pattern=r"^\d+(\.\d+){0,2}$"
     )
+    dockerfile_directory: str = Field(default=".", max_length=512)
+
+    @field_validator("dockerfile_directory")
+    @classmethod
+    def valid_dockerfile_directory(cls, value: str) -> str:
+        return validate_dockerfile_directory(value)
 
 
 class PipelineComponentResponse(BaseModel):
@@ -41,6 +48,7 @@ class PipelineComponentResponse(BaseModel):
     database: DatabaseType
     migration_tool: MigrationTool
     language_version: str
+    dockerfile_directory: str
     created_at: datetime
 
 

@@ -1,4 +1,5 @@
 import asyncio
+from dataclasses import replace
 
 import pytest
 
@@ -10,6 +11,8 @@ from app.crud.memory import InMemoryPipelineRunRepository
 from app.domain.common.errors import IllegalStateTransition
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,
+    GroupDefinition,
+    ResolvedPipelineDefinition,
     StageDefinition,
     StepDefinition,
 )
@@ -160,6 +163,146 @@ def test_nonzero_step_failure_fails_stage_and_run_and_blocks_downstream(
     downstream = result.stage("quality-whatever")
     assert downstream.status is ExecutionStatus.BLOCKED
     assert downstream.steps[0].status is ExecutionStatus.BLOCKED
+
+
+def test_explicit_strict_failure_blocks_pipeline(tmp_path) -> None:
+    stages = (
+        StageDefinition(
+            "strict",
+            "Strict",
+            0,
+            (command_step("strict-failure", continue_on_error=False),),
+        ),
+        StageDefinition(
+            "downstream",
+            "Downstream",
+            1,
+            (command_step("never-runs"),),
+            ("strict",),
+        ),
+    )
+
+    result = run_engine(
+        make_run(stages), RecordingExecutor(failing_step="strict-failure"), tmp_path
+    )
+
+    assert result.status is ExecutionStatus.FAILED
+    assert result.stage("strict").steps[0].status is ExecutionStatus.FAILED
+    assert result.stage("downstream").status is ExecutionStatus.BLOCKED
+
+
+def test_tolerated_failure_remains_failed_and_next_stage_executes(tmp_path) -> None:
+    stages = (
+        StageDefinition(
+            "test",
+            "Test",
+            0,
+            (command_step("allowed-failure", continue_on_error=True),),
+        ),
+        StageDefinition(
+            "security",
+            "Security",
+            1,
+            (command_step("security-scan"),),
+            ("test",),
+        ),
+    )
+    executor = RecordingExecutor(failing_step="allowed-failure")
+
+    result = run_engine(make_run(stages), executor, tmp_path)
+
+    failed = result.stage("test").steps[0]
+    assert executor.calls == ["allowed-failure", "security-scan"]
+    assert failed.status is ExecutionStatus.FAILED
+    assert failed.exit_code == 9
+    assert failed.stdout == "partial allowed-failure\n"
+    assert failed.stderr == "failed allowed-failure\n"
+    assert executor.last_result is not None
+    assert failed.started_at == executor.last_result.started_at
+    assert failed.finished_at == executor.last_result.finished_at
+    assert result.stage("test").status is ExecutionStatus.PASSED
+    assert result.stage("security").status is ExecutionStatus.PASSED
+    assert result.status is ExecutionStatus.PASSED
+
+
+def _grouped_run(stages, groups):
+    run = make_run(stages)
+    definition = ResolvedPipelineDefinition(
+        id=run.resolved_definition.id,
+        config_version_id=run.config_version.id,
+        content_hash=run.resolved_definition.content_hash,
+        stages=stages,
+        groups=groups,
+    )
+    return replace(run, resolved_definition=definition)
+
+
+def test_multiple_tolerated_test_failures_allow_security_group(tmp_path) -> None:
+    test_stage = StageDefinition(
+        "quality",
+        "Quality",
+        0,
+        (
+            command_step("ruff", order=0, continue_on_error=True),
+            command_step("mypy", order=1, continue_on_error=True),
+            command_step("pytest", order=2, continue_on_error=True),
+        ),
+        group_id="test",
+    )
+    security_stage = StageDefinition(
+        "security-scan",
+        "Security Scan",
+        1,
+        (command_step("semgrep"),),
+        group_id="security",
+    )
+    stages = (test_stage, security_stage)
+    groups = (
+        GroupDefinition("test", "TEST", 0, (test_stage,)),
+        GroupDefinition("security", "SECURITY", 1, (security_stage,), ("test",)),
+    )
+    executor = RecordingExecutor(failing_steps={"ruff", "mypy", "pytest"})
+
+    result = run_engine(_grouped_run(stages, groups), executor, tmp_path)
+
+    assert executor.calls == ["ruff", "mypy", "pytest", "semgrep"]
+    assert all(
+        step.status is ExecutionStatus.FAILED
+        for step in result.stage("quality").steps
+    )
+    assert result.stage("security-scan").status is ExecutionStatus.PASSED
+    assert result.status is ExecutionStatus.PASSED
+
+
+def test_strict_security_failure_blocks_package_group(tmp_path) -> None:
+    security_stage = StageDefinition(
+        "security-scan",
+        "Security Scan",
+        0,
+        (command_step("semgrep", continue_on_error=False),),
+        group_id="security",
+    )
+    package_stage = StageDefinition(
+        "package-image",
+        "Package Image",
+        1,
+        (command_step("docker-build"),),
+        group_id="package",
+    )
+    stages = (security_stage, package_stage)
+    groups = (
+        GroupDefinition("security", "SECURITY", 0, (security_stage,)),
+        GroupDefinition("package", "PACKAGE", 1, (package_stage,), ("security",)),
+    )
+    executor = RecordingExecutor(failing_step="semgrep")
+
+    result = run_engine(_grouped_run(stages, groups), executor, tmp_path)
+
+    assert executor.calls == ["semgrep"]
+    assert result.status is ExecutionStatus.FAILED
+    assert result.stage("security-scan").status is ExecutionStatus.FAILED
+    assert result.stage("package-image").status is ExecutionStatus.BLOCKED
+    assert result.stage("package-image").steps[0].status is ExecutionStatus.BLOCKED
 
 
 def test_command_not_found_propagates_to_runtime_failure(tmp_path) -> None:

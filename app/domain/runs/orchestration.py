@@ -82,7 +82,11 @@ def _dependent_stage_ids(run: PipelineRun, failed_stage_id: str) -> set[str]:
 
 
 def record_step_failed(
-    run: PipelineRun, stage_definition_id: str, step_definition_id: str
+    run: PipelineRun,
+    stage_definition_id: str,
+    step_definition_id: str,
+    *,
+    continue_on_error: bool = False,
 ) -> PipelineRun:
     updated_run, updated_stage = _replace_step(
         run,
@@ -90,6 +94,9 @@ def record_step_failed(
         step_definition_id,
         ExecutionStatus.FAILED,
     )
+    if continue_on_error:
+        return updated_run
+
     updated_stage = transition(updated_stage, ExecutionStatus.FAILED)
     updated_run = updated_run.replace_stage(updated_stage)
 

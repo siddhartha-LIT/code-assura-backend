@@ -13,6 +13,7 @@ from app.domain.pipelines.definitions import (
     BuiltInActionReference,
     ContainerCommand,
     ControlledCommand,
+    StageDefinition,
     StepDefinition,
 )
 from app.domain.runs.models import PipelineRun, StageRun
@@ -27,7 +28,9 @@ from app.domain.runs.status import (
     ExecutionStatus,
 )
 from app.services.execution.actions import ActionRegistry
-from app.services.execution.results import CommandExecutionResult
+from app.services.execution.results import (
+    CommandExecutionResult as CommandExecutionResult,
+)
 from app.services.ports import (
     CommandExecutorPort,
     PipelineRunRepositoryPort,
@@ -178,7 +181,9 @@ class PipelineExecutionEngine:
                 for step in definition.steps
                 if step.step_id in remaining
                 and all(
-                    self._step_status(stage, dependency) in SUCCESSFUL_TERMINAL_STATUSES
+                    self._step_dependency_succeeded(
+                        stage, definition, dependency
+                    )
                     for dependency in step.depends_on
                 )
             ]
@@ -193,7 +198,10 @@ class PipelineExecutionEngine:
             remaining.remove(step_definition.step_id)
             if run.status is ExecutionStatus.FAILED:
                 return run
-        return run
+        finalized = self._finalize_tolerated_stage(run, stage_definition_id)
+        if finalized != run:
+            self._checkpoint(finalized, checkpoint)
+        return finalized
 
     async def _execute_step(
         self,
@@ -247,7 +255,21 @@ class PipelineExecutionEngine:
         if result.succeeded:
             run = record_step_passed(run, stage_definition_id, definition.step_id)
         else:
-            run = record_step_failed(run, stage_definition_id, definition.step_id)
+            run = record_step_failed(
+                run,
+                stage_definition_id,
+                definition.step_id,
+                continue_on_error=definition.continue_on_error,
+            )
+            if definition.continue_on_error:
+                stage = run.stage(stage_definition_id)
+                step = next(
+                    item
+                    for item in stage.steps
+                    if item.step_definition_id == definition.step_id
+                )
+                step = replace(step, finished_at=result.finished_at)
+                run = run.replace_stage(stage.replace_step(step))
         self._checkpoint(run, checkpoint)
         return run
 
@@ -299,7 +321,11 @@ class PipelineExecutionEngine:
             "commit_timestamp": (
                 run.commit_timestamp.isoformat() if run.commit_timestamp else ""
             ),
-            "pull_request_number": (str(run.pull_request_number) if run.pull_request_number is not None else "N/A"),
+            "pull_request_number": (
+                str(run.pull_request_number)
+                if run.pull_request_number is not None
+                else "N/A"
+            ),
         }
         outputs = run.output_values()
         def substitute(match: re.Match[str]) -> str:
@@ -327,6 +353,47 @@ class PipelineExecutionEngine:
             for step in stage.steps
             if step.step_definition_id == step_definition_id
         )
+
+    @classmethod
+    def _step_dependency_succeeded(
+        cls,
+        stage: StageRun,
+        definition: StageDefinition,
+        step_definition_id: str,
+    ) -> bool:
+        status = cls._step_status(stage, step_definition_id)
+        if status in SUCCESSFUL_TERMINAL_STATUSES:
+            return True
+        dependency = next(
+            step for step in definition.steps if step.step_id == step_definition_id
+        )
+        return status is ExecutionStatus.FAILED and dependency.continue_on_error
+
+    @staticmethod
+    def _finalize_tolerated_stage(
+        run: PipelineRun, stage_definition_id: str
+    ) -> PipelineRun:
+        stage = run.stage(stage_definition_id)
+        if stage.status is not ExecutionStatus.RUNNING:
+            return run
+        definition = run.resolved_definition.stage(stage_definition_id)
+        definitions = {step.step_id: step for step in definition.steps}
+        tolerated = all(
+            step.status in SUCCESSFUL_TERMINAL_STATUSES
+            or (
+                step.status is ExecutionStatus.FAILED
+                and definitions[step.step_definition_id].continue_on_error
+            )
+            for step in stage.steps
+        )
+        if not tolerated:
+            return run
+        run = run.replace_stage(transition(stage, ExecutionStatus.PASSED))
+        if all(
+            item.status in SUCCESSFUL_TERMINAL_STATUSES for item in run.stages
+        ):
+            run = transition(run, ExecutionStatus.PASSED)
+        return run
 
     def _validate_supported_operations(self, run: PipelineRun) -> None:
         for stage in run.resolved_definition.stages:

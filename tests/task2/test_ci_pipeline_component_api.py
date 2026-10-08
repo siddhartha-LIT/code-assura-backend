@@ -39,6 +39,7 @@ def test_ci_component_options_and_create(harness) -> None:
             "java": ["25", "21", "17"],
         },
         "default_language_versions": {"python": "3.13", "react": "24", "java": "21"},
+        "default_dockerfile_directory": ".",
     }
 
     pipeline_id = create_ci_pipeline(harness.client, "valid")
@@ -63,6 +64,7 @@ def test_ci_component_options_and_create(harness) -> None:
     assert response.json()["database"] == "PostgreSQL"
     assert response.json()["migration_tool"] == "Alembic"
     assert response.json()["language_version"] == "3.13"
+    assert response.json()["dockerfile_directory"] == "."
 
     listed = harness.client.get(f"/api/v1/ci-pipeline/component/{pipeline_id}")
     assert listed.status_code == 200
@@ -166,3 +168,21 @@ def test_ci_component_rejects_unsupported_language_version(harness) -> None:
     assert malformed.status_code == 422
     listed = harness.client.get(f"/api/v1/ci-pipeline/component/{pipeline_id}")
     assert listed.json() == []
+
+
+def test_ci_component_validates_and_persists_dockerfile_directory(harness) -> None:
+    pipeline_id = create_ci_pipeline(harness.client, "dockerfile-directory")
+    for directory in (".", "backend", "services/orders"):
+        response = harness.client.post(
+            "/api/v1/ci-pipeline/component/create",
+            json=component_payload(pipeline_id, dockerfile_directory=directory),
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["dockerfile_directory"] == directory
+
+    for directory in ("../backend", "/opt/app", "C:\\backend"):
+        response = harness.client.post(
+            "/api/v1/ci-pipeline/component/create",
+            json=component_payload(pipeline_id, dockerfile_directory=directory),
+        )
+        assert response.status_code == 422

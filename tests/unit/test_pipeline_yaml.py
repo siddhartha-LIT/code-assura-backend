@@ -20,6 +20,8 @@ from app.crud.crud_pipeline import (
     SqlPipelineConfigRepository,
     SqlPipelineRepository,
     SqlResolvedDefinitionRepository,
+    _resolved_from_json,
+    _resolved_to_json,
 )
 from app.crud.memory import InMemoryPipelineRunRepository
 from app.db.base import Base
@@ -109,6 +111,56 @@ groups:
     assert isinstance(command, ContainerCommand)
     assert command.image == "python:3.12-slim"
     assert command.argv == ("python", "--version")
+    assert definition.groups[0].stages[0].steps[0].continue_on_error is False
+
+
+@pytest.mark.parametrize("value", ["true", "false"])
+def test_rejects_string_continue_on_error(value: str) -> None:
+    source = f"""
+version: 1
+groups:
+  - name: test
+    display_name: TEST
+    stages:
+      - name: quality
+        display_name: Quality
+        steps:
+          - name: lint
+            display_name: Lint
+            image: python:3.12-slim
+            run: [ruff, check, .]
+            continue_on_error: "{value}"
+"""
+
+    with pytest.raises(DomainValidationError, match="must be a boolean"):
+        PipelineYamlResolver({}).resolve(_config(source))
+
+
+def test_resolved_definition_round_trip_retains_continue_on_error() -> None:
+    source = """
+version: 1
+groups:
+  - name: test
+    display_name: TEST
+    stages:
+      - name: quality
+        display_name: Quality
+        steps:
+          - name: lint
+            display_name: Lint
+            image: python:3.12-slim
+            run: [ruff, check, .]
+            continue_on_error: true
+"""
+    definition = PipelineYamlResolver({}).resolve(_config(source))
+
+    restored = _resolved_from_json(
+        str(definition.id),
+        str(definition.config_version_id),
+        _resolved_to_json(definition),
+    )
+
+    assert restored.stages[0].steps[0].continue_on_error is True
 
 
 @pytest.mark.parametrize(
@@ -176,9 +228,10 @@ def test_action_registry_lookup_and_secret_redaction() -> None:
     assert registry.lookup("source.checkout@1") is handler
     with pytest.raises(UnsupportedOperationError):
         registry.lookup("missing@1")
-    assert SecretRedactor("github_pat_secret").redact(
-        "failed github_pat_secret"
-    ) == "failed ***"
+    assert (
+        SecretRedactor("github_pat_secret").redact("failed github_pat_secret")
+        == "failed ***"
+    )
 
 
 def test_group_dag_controls_stage_execution_order(tmp_path) -> None:
@@ -242,11 +295,20 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
             "framework": "FastAPI",
             "artifact_type": "oci_container",
             "coverage_threshold": 0,
+            "dockerfile_directory": ".",
+            "docker_build_context": "/workspace",
+            "dockerfile_path": "/workspace/Dockerfile",
         }
     ).resolve(_config(source))
 
     assert [group.name for group in definition.groups] == [
-        "SOURCE", "VALIDATE", "BUILD", "TEST", "SECURITY", "PACKAGE", "DEV"
+        "SOURCE",
+        "VALIDATE",
+        "BUILD",
+        "TEST",
+        "SECURITY",
+        "PACKAGE",
+        "DEV",
     ]
     package = next(group for group in definition.groups if group.group_id == "package")
     assert [stage.stage_id for stage in package.stages] == [
@@ -262,13 +324,99 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
     assert isinstance(build, BuiltInActionReference)
     assert build.reference == "container.build@1"
     assert build.input_values() == {
-        "context": "/workspace", "dockerfile": "/workspace/Dockerfile"
+        "context": "/workspace",
+        "directory": ".",
+        "dockerfile": "/workspace/Dockerfile",
     }
     assert isinstance(scan, ContainerCommand)
     assert scan.mount_docker_socket is True
     assert "${outputs.image_reference}" in scan.argv
     assert isinstance(publish, BuiltInActionReference)
     assert publish.reference == "registry.publish@1"
+    non_blocking = {
+        step.step_id
+        for group in definition.groups
+        for stage in group.stages
+        for step in stage.steps
+        if step.continue_on_error
+    }
+    assert non_blocking == {
+        "ruff_check",
+        "ruff_format_check",
+        "mypy",
+        "pytest_coverage",
+        "gitleaks",
+        "semgrep",
+        "bandit",
+        "pip_audit",
+        "trivy_repository",
+        "trivy_built_image",
+    }
+    steps = {
+        step.step_id: step
+        for group in definition.groups
+        for stage in group.stages
+        for step in stage.steps
+    }
+    strict_steps = {
+        "checkout_source",
+        "validate_python_workload",
+        "validate_python_runtime",
+        "validate_application_dockerfile",
+        "create_shared_virtual_environment",
+        "install_requirements",
+        "install_pyproject",
+        "install_setup",
+        "install_quality_toolchain",
+        "build_application_image",
+        "record_image_metadata",
+        "publish_image",
+        "record_image_digest",
+        "precheck_dev_deployment",
+        "deploy_immutable_image",
+        "verify_revision",
+        "validate_deployment_status",
+        "application_health_check",
+    }
+    assert strict_steps <= steps.keys()
+    assert all(not steps[step_id].continue_on_error for step_id in strict_steps)
+
+
+def test_nested_dockerfile_directory_resolves_validation_and_build() -> None:
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "templates"
+        / "python-pipeline.yaml"
+    ).read_text(encoding="utf-8")
+    definition = PipelineYamlResolver(
+        {
+            "language": "python",
+            "runtime_version": "3.11",
+            "framework": "FastAPI",
+            "artifact_type": "oci_container",
+            "coverage_threshold": 0,
+            "dockerfile_directory": "services/orders",
+            "docker_build_context": "/workspace/services/orders",
+            "dockerfile_path": "/workspace/services/orders/Dockerfile",
+        }
+    ).resolve(_config(source))
+    steps = {step.step_id: step for stage in definition.stages for step in stage.steps}
+
+    validation = steps["validate_application_dockerfile"].operation
+    assert isinstance(validation, ContainerCommand)
+    assert validation.argv == (
+        "test",
+        "-f",
+        "/workspace/services/orders/Dockerfile",
+    )
+    build = steps["build_application_image"].operation
+    assert isinstance(build, BuiltInActionReference)
+    assert build.input_values() == {
+        "context": "/workspace/services/orders",
+        "directory": "services/orders",
+        "dockerfile": "/workspace/services/orders/Dockerfile",
+    }
 
 
 def test_backend_template_checkout_is_generic_and_unique() -> None:
@@ -279,9 +427,9 @@ def test_backend_template_checkout_is_generic_and_unique() -> None:
         / "python-pipeline.yaml"
     ).read_text(encoding="utf-8")
     assert source.count("uses: source.checkout@1") == 1
-    checkout_block = source.split("uses: source.checkout@1", 1)[0].rsplit(
-        "- name:", 1
-    )[-1]
+    checkout_block = source.split("uses: source.checkout@1", 1)[0].rsplit("- name:", 1)[
+        -1
+    ]
     assert "python" not in checkout_block.casefold()
     assert "project" not in checkout_block.casefold()
     assert "bi_backend" not in checkout_block.casefold()
@@ -310,9 +458,14 @@ def test_local_run_uses_backend_template_without_reading_application_yaml() -> N
     config = _config(source)
     definition = PipelineYamlResolver(
         {
-            "language": "python", "runtime_version": "3.11",
-            "framework": "FastAPI", "artifact_type": "oci_container",
+            "language": "python",
+            "runtime_version": "3.11",
+            "framework": "FastAPI",
+            "artifact_type": "oci_container",
             "coverage_threshold": 0,
+            "dockerfile_directory": ".",
+            "docker_build_context": "/workspace",
+            "dockerfile_path": "/workspace/Dockerfile",
         }
     ).resolve(config)
     configs = Mock()
@@ -321,9 +474,9 @@ def test_local_run_uses_backend_template_without_reading_application_yaml() -> N
     runs = Mock()
     runs.create.return_value = "created"
 
-    result = LocalPipelineRunService(
-        repositories, components, configs, runs
-    ).prepare(pipeline_id, repository_id, "main")
+    result = LocalPipelineRunService(repositories, components, configs, runs).prepare(
+        pipeline_id, repository_id, "main"
+    )
 
     assert result == "created"
     assert not repositories.read_file.called
@@ -370,6 +523,9 @@ def test_db_backed_local_run_ignores_stale_resolved_definition_context() -> None
         "framework": "FastAPI",
         "artifact_type": "oci_container",
         "coverage_threshold": 0,
+        "dockerfile_directory": ".",
+        "docker_build_context": "/workspace",
+        "dockerfile_path": "/workspace/Dockerfile",
     }
     legacy_context = json.dumps(
         values_311, sort_keys=True, separators=(",", ":"), ensure_ascii=False
@@ -436,9 +592,7 @@ def test_db_backed_local_run_ignores_stale_resolved_definition_context() -> None
 
     repositories = Mock()
     repository_id = uuid4()
-    repositories.get_repository.return_value = SimpleNamespace(
-        pipeline_id=pipeline.id
-    )
+    repositories.get_repository.return_value = SimpleNamespace(pipeline_id=pipeline.id)
     repositories.resolve_branch.return_value = "a" * 40
     repositories.commit_metadata.return_value = CommitMetadata("Ada", "change", None)
     components = Mock()

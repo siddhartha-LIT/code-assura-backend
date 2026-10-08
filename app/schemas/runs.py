@@ -57,6 +57,7 @@ class StepRunResponse(BaseModel):
     name: str
     order: int
     depends_on: list[str]
+    continue_on_error: bool = False
     status: ExecutionStatus
     command: list[str] | None
     image: str | None = None

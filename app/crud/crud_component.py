@@ -31,6 +31,7 @@ def _to_domain(row: PipelineComponentModel) -> PipelineComponent:
         database=DatabaseType(row.database),
         migration_tool=MigrationTool(row.migration_tool),
         language_version=row.language_version,
+        dockerfile_directory=row.dockerfile_directory,
         created_at=row.created_at,
     )
 
@@ -51,6 +52,7 @@ class SqlPipelineComponentRepository:
                 database=component.database,
                 migration_tool=component.migration_tool,
                 language_version=component.language_version,
+                dockerfile_directory=component.dockerfile_directory,
                 created_at=component.created_at,
             )
         )
@@ -162,6 +164,7 @@ class SqlPipelineComponentRepository:
             "migration_tools_by_language": migration_tools_by_language,
             "language_versions_by_language": language_versions,
             "default_language_versions": default_language_versions,
+            "default_dockerfile_directory": ".",
         }
 
     def default_language_version(self, language: ComponentLanguage) -> str | None:

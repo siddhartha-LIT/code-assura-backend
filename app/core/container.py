@@ -23,6 +23,7 @@ from app.services import (
     PipelineService,
     ProjectService,
 )
+from app.services.artifact_service import RunArtifactService
 from app.services.execution import LocalCommandExecutor, LocalRunWorkspace
 from app.services.execution.actions import (
     ActionRegistry,
@@ -61,6 +62,7 @@ class ApplicationContainer:
     pipeline_triggers: PipelineTriggerService | None = None
     local_pipeline_runs: LocalPipelineRunService | None = None
     github_webhooks: GitHubWebhookService | None = None
+    run_artifacts: RunArtifactService | None = None
     # Resources (HTTP clients) closed on application shutdown.
     resources: tuple[Any, ...] = field(default_factory=tuple)
 
@@ -155,6 +157,7 @@ def _build(
             CredentialCipher(settings.credential_encryption_key),
             local_runs,
         ),
+        run_artifacts=RunArtifactService(runs, settings.pipeline_workspace_root),
         resources=(provider_client,),
     )
 

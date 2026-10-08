@@ -8,7 +8,9 @@ from typing import Protocol
 from urllib.request import urlopen
 
 from app.core.exceptions import UnsupportedOperationError
+from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.definitions import BuiltInActionReference
+from app.domain.pipelines.paths import validate_dockerfile_directory
 from app.domain.runs.models import PipelineRun
 from app.services.execution.results import CommandExecutionResult
 from app.services.repository_service import RepositoryIntegrationService
@@ -76,7 +78,7 @@ class SourceCheckoutAction:
         os.close(descriptor)
         askpass = Path(askpass_name)
         if os.name == "nt":
-            script = '@echo off\r\necho %GIT_PASSWORD%\r\n'
+            script = "@echo off\r\necho %GIT_PASSWORD%\r\n"
         else:
             script = (
                 "#!/bin/sh\n"
@@ -185,8 +187,11 @@ async def _command(
         stdout, stderr = await process.communicate()
     except OSError as exc:
         return CommandExecutionResult(
-            stdout="", stderr=str(exc), exit_code=None, started_at=started_at,
-            finished_at=datetime.now(UTC)
+            stdout="",
+            stderr=str(exc),
+            exit_code=None,
+            started_at=started_at,
+            finished_at=datetime.now(UTC),
         )
     return CommandExecutionResult(
         stdout=stdout.decode(errors="replace"),
@@ -227,10 +232,14 @@ class ContainerBuildAction:
     """Builds the application Dockerfile from the exact checked-out workspace."""
 
     def __init__(
-        self, workspace_volume: str | None, acr_login_server: str | None,
+        self,
+        workspace_volume: str | None,
+        acr_login_server: str | None,
         acr_repository: str | None,
     ) -> None:
-        self._paths = DockerWorkspacePath(workspace_volume)
+        # Build context is client-visible. Daemon-visible volume paths are
+        # reserved for docker-run bind mounts in DockerContainerExecutor.
+        self._workspace_volume = workspace_volume
         self._server = (acr_login_server or "").rstrip("/")
         self._repository = (acr_repository or "").strip("/")
 
@@ -238,15 +247,33 @@ class ContainerBuildAction:
         self, action, run: PipelineRun, workspace: Path
     ) -> CommandExecutionResult:
         started_at = datetime.now(UTC)
-        if not (workspace / "Dockerfile").is_file():
+        try:
+            directory = validate_dockerfile_directory(
+                str(action.input_values().get("directory", "."))
+            )
+            workspace_root = workspace.resolve()
+            context = (
+                workspace_root
+                if directory == "."
+                else (workspace_root / directory).resolve()
+            )
+            context.relative_to(workspace_root)
+            dockerfile = (context / "Dockerfile").resolve()
+            dockerfile.relative_to(workspace_root)
+        except (DomainValidationError, ValueError):
             return SourceCheckoutAction._failure(
                 started_at,
-                "application Dockerfile was not found at /workspace/Dockerfile",
+                "Dockerfile directory escapes the run workspace",
             )
-        source, error = await self._paths.resolve(workspace)
-        if error or source is None:
+        if not dockerfile.is_file():
+            location = (
+                "/workspace/Dockerfile"
+                if directory == "."
+                else f"/workspace/{directory}/Dockerfile"
+            )
             return SourceCheckoutAction._failure(
-                started_at, error or "workspace unavailable"
+                started_at,
+                f"application Dockerfile was not found at {location}",
             )
         prefix = (
             f"{self._server}/{self._repository}"
@@ -260,10 +287,10 @@ class ContainerBuildAction:
                 "docker",
                 "build",
                 "--file",
-                str(source / "Dockerfile"),
+                str(dockerfile),
                 "--tag",
                 image_reference,
-                str(source),
+                str(context),
             ),
             outputs=(("image_reference", image_reference),),
         )

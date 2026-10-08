@@ -37,6 +37,7 @@ class PipelineComponentService:
         database: DatabaseType,
         migration_tool: MigrationTool,
         language_version: str | None = None,
+        dockerfile_directory: str = ".",
     ) -> PipelineComponent:
         if self._pipelines.get(pipeline_id) is None:
             raise EntityNotFoundError("pipeline", pipeline_id)
@@ -63,6 +64,7 @@ class PipelineComponentService:
             database=database,
             migration_tool=migration_tool,
             language_version=language_version,
+            dockerfile_directory=dockerfile_directory,
         )
         self._components.add(record)
         return record

@@ -146,6 +146,7 @@ class InMemoryPipelineComponentRepository:
                 for version, _, is_default in versions
                 if is_default
             },
+            "default_dockerfile_directory": ".",
         }
 
     def default_language_version(self, language: ComponentLanguage) -> str | None:

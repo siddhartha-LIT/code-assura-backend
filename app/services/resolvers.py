@@ -82,6 +82,11 @@ class StandardTemplateResolver:
         if operation_data is None:
             raise DomainValidationError(f"{location}.operation is required")
         operation = self._command(operation_data, f"{location}.operation")
+        continue_on_error = data.get("continue_on_error", False)
+        if not isinstance(continue_on_error, bool):
+            raise DomainValidationError(
+                f"{location}.continue_on_error must be a boolean"
+            )
         return StepDefinition(
             step_id=self._required_text(data, "id", location),
             name=self._required_text(data, "name", location),
@@ -90,6 +95,7 @@ class StandardTemplateResolver:
                 data.get("depends_on", []), f"{location}.depends_on"
             ),
             operation=operation,
+            continue_on_error=continue_on_error,
         )
 
     def _command(self, value: Any, location: str) -> ControlledCommand:

@@ -109,11 +109,16 @@ class StepDefinition:
     depends_on: tuple[str, ...] = ()
     if_files_all: tuple[str, ...] = ()
     if_files_none: tuple[str, ...] = ()
+    continue_on_error: bool = False
 
     def __post_init__(self) -> None:
         require_text(self.step_id, "step definition id")
         require_text(self.name, "step definition name")
         require_non_negative(self.order, "step definition order")
+        if not isinstance(self.continue_on_error, bool):
+            raise DomainValidationError(
+                "step definition continue_on_error must be a boolean"
+            )
         if not isinstance(
             self.operation,
             (BuiltInActionReference, ControlledCommand, ContainerCommand),

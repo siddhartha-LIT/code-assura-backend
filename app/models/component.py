@@ -102,6 +102,9 @@ class PipelineComponentModel(Base):
         migration_tool_enum, nullable=False
     )
     language_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    dockerfile_directory: Mapped[str] = mapped_column(
+        String(512), nullable=False, default=".", server_default="."
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )

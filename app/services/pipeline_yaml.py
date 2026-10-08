@@ -25,7 +25,7 @@ _ANY_INTERPOLATION = re.compile(r"\$\{[^}]+\}")
 # Bump when resolver semantics can change the persisted resolved definition.
 # It is part of publish_yaml's immutable content identity so old definitions
 # are never reused after a resolver behavior change.
-PIPELINE_YAML_RESOLVER_VERSION = "2"
+PIPELINE_YAML_RESOLVER_VERSION = "3"
 
 
 class PipelineYamlResolver:
@@ -148,6 +148,7 @@ class PipelineYamlResolver:
                 "working_directory",
                 "timeout_seconds",
                 "mount_docker_socket",
+                "continue_on_error",
                 "if_files_all",
                 "if_files_none",
             },
@@ -206,6 +207,10 @@ class PipelineYamlResolver:
                 data.get("depends_on", []), f"{location}.depends_on"
             ),
             operation=operation,
+            continue_on_error=self._boolean(
+                data.get("continue_on_error", False),
+                f"{location}.continue_on_error",
+            ),
             if_files_all=self._paths(
                 data.get("if_files_all", []), f"{location}.if_files_all"
             ),

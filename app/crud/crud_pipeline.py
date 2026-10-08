@@ -275,6 +275,7 @@ def _resolved_to_json(definition: ResolvedPipelineDefinition) -> str:
                     "order": step.order,
                     "operation": _serialize_operation(step.operation),
                     "depends_on": list(step.depends_on),
+                    "continue_on_error": step.continue_on_error,
                     "if_files_all": list(step.if_files_all),
                     "if_files_none": list(step.if_files_none),
                 }
@@ -323,6 +324,7 @@ def _resolved_from_json(
                 order=s["order"],
                 operation=_deserialize_operation(s["operation"]),
                 depends_on=tuple(s.get("depends_on", ())),
+                continue_on_error=s.get("continue_on_error", False),
                 if_files_all=tuple(s.get("if_files_all", ())),
                 if_files_none=tuple(s.get("if_files_none", ())),
             )

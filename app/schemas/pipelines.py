@@ -78,6 +78,9 @@ class StepDefinitionResponse(BaseModel):
     name: str
     order: int
     depends_on: list[str]
+    continue_on_error: bool = False
+    if_files_all: list[str] = Field(default_factory=list)
+    if_files_none: list[str] = Field(default_factory=list)
     operation: (
         BuiltInActionResponse | ControlledCommandResponse | ContainerCommandResponse
     ) = Field(discriminator="kind")

@@ -5,11 +5,12 @@ from app.domain.common.errors import DomainValidationError
 from app.domain.common.identifiers import EntityId
 from app.domain.pipelines.components import ComponentLanguage
 from app.domain.pipelines.definitions import BuiltInActionReference
+from app.domain.pipelines.paths import validate_dockerfile_directory
 from app.domain.runs.models import PipelineRun
 from app.services.component_service import PipelineComponentService
-from app.services.ports import CommitMetadata
 from app.services.pipeline_config_service import PipelineConfigService
 from app.services.pipeline_run_service import PipelineRunService
+from app.services.ports import CommitMetadata
 from app.services.repository_service import RepositoryIntegrationService
 
 
@@ -34,10 +35,9 @@ class LocalPipelineRunService:
         repository = self._repositories.get_repository(repository_id)
         if repository.pipeline_id != pipeline_id:
             raise DomainValidationError("repository belongs to another pipeline")
-        components, total = self._components.list(pipeline_id, 0, 100)
+        _, total = self._components.list(pipeline_id, 0, 100)
         if total == 0:
             raise OperationNotReadyError("pipeline has no component configuration")
-        component = components[-1]
         commit_sha = self._repositories.resolve_branch(repository_id, branch)
         commit = self._repositories.commit_metadata(repository_id, commit_sha)
         return self.prepare_at_commit(
@@ -76,11 +76,17 @@ class LocalPipelineRunService:
                 f"{component.language.value}"
             )
         template_path = (
-            Path(__file__).resolve().parents[1]
-            / "templates"
-            / "python-pipeline.yaml"
+            Path(__file__).resolve().parents[1] / "templates" / "python-pipeline.yaml"
         )
         source = template_path.read_text(encoding="utf-8")
+        dockerfile_directory = validate_dockerfile_directory(
+            getattr(component, "dockerfile_directory", ".")
+        )
+        workspace_directory = (
+            "/workspace"
+            if dockerfile_directory == "."
+            else f"/workspace/{dockerfile_directory}"
+        )
         config = self._configs.publish_yaml(
             pipeline_id,
             source,
@@ -90,6 +96,9 @@ class LocalPipelineRunService:
                 "framework": component.framework.value,
                 "artifact_type": component.artifact_type.value,
                 "coverage_threshold": 0,
+                "dockerfile_directory": dockerfile_directory,
+                "docker_build_context": workspace_directory,
+                "dockerfile_path": f"{workspace_directory}/Dockerfile",
             },
         )
         definition = self._configs.get_resolved_definition(config.id)

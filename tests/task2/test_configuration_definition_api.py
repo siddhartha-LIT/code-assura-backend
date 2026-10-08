@@ -111,6 +111,7 @@ def test_resolved_definition_read_preserves_arbitrary_topology(harness) -> None:
         "shape-orbit",
     ]
     assert body["stages"][0]["steps"][1]["depends_on"] == ["collect-stardust"]
+    assert body["stages"][0]["steps"][1]["continue_on_error"] is False
 
 
 def test_resolved_definition_is_not_frontend_authorable(harness) -> None:

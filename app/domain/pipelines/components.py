@@ -4,6 +4,7 @@ from enum import StrEnum
 
 from app.domain.common.identifiers import EntityId, new_entity_id
 from app.domain.common.validation import require_text
+from app.domain.pipelines.paths import validate_dockerfile_directory
 
 
 class ComponentType(StrEnum):
@@ -107,9 +108,15 @@ class PipelineComponent:
     database: DatabaseType
     migration_tool: MigrationTool
     language_version: str
+    dockerfile_directory: str = "."
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     id: EntityId = field(default_factory=new_entity_id)
 
     def __post_init__(self) -> None:
         require_text(self.framework.value, "framework")
         require_text(self.language_version, "language_version")
+        object.__setattr__(
+            self,
+            "dockerfile_directory",
+            validate_dockerfile_directory(self.dockerfile_directory),
+        )
