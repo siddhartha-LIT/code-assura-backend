@@ -36,7 +36,7 @@ USER service
 
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --retries=5 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready')"
 
 # Migrations run as a separate one-shot job (`alembic upgrade head`, see
 # docker-compose.yml), never on every replica start.

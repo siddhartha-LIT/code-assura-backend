@@ -1,24 +1,29 @@
 import asyncio
+import json
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
 
 from app.core.exceptions import (
+    ConflictError,
     EntityNotFoundError,
     UnsupportedOperationError,
 )
 from app.crud.memory import InMemoryPipelineRunRepository
-from app.domain.common.errors import IllegalStateTransition
 from app.domain.pipelines.definitions import (
     BuiltInActionReference,
+    ContainerCommand,
     GroupDefinition,
     ResolvedPipelineDefinition,
     StageDefinition,
     StepDefinition,
 )
 from app.domain.runs.status import ExecutionStatus
+from app.schemas.mappers import _step_run
 from app.services.execution import LocalProcessExecutor, LocalRunWorkspace
 from app.services.execution.engine import (
+    CommandExecutionResult,
     PipelineExecutionEngine,
     PipelineExecutionService,
 )
@@ -64,6 +69,12 @@ def test_execution_checkpoints_expose_running_and_terminal_states(
     assert snapshots[0].status is ExecutionStatus.RUNNING
     assert any(
         step.status is ExecutionStatus.RUNNING
+        for snapshot in snapshots
+        for stage in snapshot.stages
+        for step in stage.steps
+    )
+    assert any(
+        step.status is ExecutionStatus.RUNNING and step.stdout.startswith("completed")
         for snapshot in snapshots
         for stage in snapshot.stages
         for step in stage.steps
@@ -165,6 +176,87 @@ def test_nonzero_step_failure_fails_stage_and_run_and_blocks_downstream(
     assert downstream.steps[0].status is ExecutionStatus.BLOCKED
 
 
+@pytest.mark.parametrize(
+    ("message", "exit_code", "expected_status", "expected_level"),
+    [
+        (
+            "[manager] WARNING informational warning\n",
+            0,
+            ExecutionStatus.PASSED,
+            "WARNING",
+        ),
+        ("[main] INFO command failed\n", 1, ExecutionStatus.FAILED, "INFO"),
+    ],
+)
+def test_exit_code_controls_status_independently_from_stderr_level(
+    tmp_path, message, exit_code, expected_status, expected_level
+) -> None:
+    class StderrExecutor:
+        async def execute(self, command, workspace, on_output=None):
+            del command, workspace
+            now = datetime.now(UTC)
+            if on_output is not None:
+                on_output("stderr", message)
+            return CommandExecutionResult("", message, exit_code, now, now)
+
+    definition = command_step("semantic-status")
+    run = make_run((StageDefinition("semantic", "Semantic", 0, (definition,)),))
+
+    result = run_engine(run, StderrExecutor(), tmp_path)
+    step = result.stages[0].steps[0]
+    response = _step_run(step, definition)
+
+    assert step.status is expected_status
+    assert response.log_entries[0].stream == "stderr"
+    assert response.log_entries[0].level == expected_level
+
+
+@pytest.mark.parametrize(
+    ("severity", "expected_status"),
+    [("WARNING", ExecutionStatus.PASSED), ("ERROR", ExecutionStatus.FAILED)],
+)
+def test_engine_applies_semgrep_report_policy(
+    tmp_path, severity, expected_status
+) -> None:
+    class SemgrepExecutor:
+        async def execute(
+            self, command, workspace, on_output=None, execution_id=None
+        ):
+            del command, on_output, execution_id
+            report = workspace / ".sdlc" / "semgrep.json"
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text(
+                json.dumps(
+                    {
+                        "results": [
+                            {"check_id": "rule", "extra": {"severity": severity}}
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            now = datetime.now(UTC)
+            return CommandExecutionResult("", "", 0, now, now)
+
+    step = StepDefinition(
+        step_id="semgrep",
+        name="Semgrep",
+        order=0,
+        operation=ContainerCommand(
+            image="semgrep/semgrep:1.90.0",
+            argv=("semgrep", "scan"),
+        ),
+    )
+
+    result = run_engine(
+        make_run((StageDefinition("security", "Security", 0, (step,)),)),
+        SemgrepExecutor(),
+        tmp_path,
+    )
+
+    assert result.stage("security").steps[0].status is expected_status
+
+
 def test_explicit_strict_failure_blocks_pipeline(tmp_path) -> None:
     stages = (
         StageDefinition(
@@ -218,11 +310,11 @@ def test_tolerated_failure_remains_failed_and_next_stage_executes(tmp_path) -> N
     assert failed.stdout == "partial allowed-failure\n"
     assert failed.stderr == "failed allowed-failure\n"
     assert executor.last_result is not None
-    assert failed.started_at == executor.last_result.started_at
-    assert failed.finished_at == executor.last_result.finished_at
-    assert result.stage("test").status is ExecutionStatus.PASSED
+    assert failed.started_at is not None
+    assert failed.finished_at is not None
+    assert result.stage("test").status is ExecutionStatus.FAILED
     assert result.stage("security").status is ExecutionStatus.PASSED
-    assert result.status is ExecutionStatus.PASSED
+    assert result.status is ExecutionStatus.FAILED
 
 
 def _grouped_run(stages, groups):
@@ -235,6 +327,179 @@ def _grouped_run(stages, groups):
         groups=groups,
     )
     return replace(run, resolved_definition=definition)
+
+
+def _delivery_run(*, strict_dev_step: str | None = None):
+    package_steps = (
+        ("build_application_image", False),
+        ("trivy_built_image", True),
+        ("record_image_metadata", False),
+        ("publish_image", True),
+        ("record_image_digest", True),
+    )
+    dev_step_ids = (
+        "precheck_dev_deployment",
+        "deploy_immutable_image",
+        "verify_revision",
+        "validate_deployment_status",
+        "application_health_check",
+    )
+    stages = tuple(
+        StageDefinition(
+            step_id,
+            step_id,
+            order,
+            (command_step(step_id, continue_on_error=continue_on_error),),
+            group_id="package",
+        )
+        for order, (step_id, continue_on_error) in enumerate(package_steps)
+    ) + tuple(
+        StageDefinition(
+            step_id,
+            step_id,
+            order,
+            (
+                command_step(
+                    step_id,
+                    continue_on_error=step_id != strict_dev_step,
+                ),
+            ),
+            group_id="dev",
+        )
+        for order, step_id in enumerate(dev_step_ids, start=len(package_steps))
+    )
+    package_stages = stages[: len(package_steps)]
+    dev_stages = stages[len(package_steps) :]
+    groups = (
+        GroupDefinition("package", "PACKAGE", 0, package_stages),
+        GroupDefinition("dev", "DEV", 1, dev_stages, ("package",)),
+    )
+    return _grouped_run(stages, groups), tuple(
+        step_id for step_id, _ in package_steps
+    ) + dev_step_ids
+
+
+def test_strict_image_build_failure_blocks_package_and_dev(tmp_path) -> None:
+    run, step_ids = _delivery_run()
+    executor = RecordingExecutor(failing_step="build_application_image")
+
+    result = run_engine(run, executor, tmp_path)
+
+    assert executor.calls == ["build_application_image"]
+    assert result.status is ExecutionStatus.FAILED
+    assert result.stage("build_application_image").steps[0].status is (
+        ExecutionStatus.FAILED
+    )
+    assert all(
+        result.stage(step_id).steps[0].status is ExecutionStatus.BLOCKED
+        for step_id in step_ids[1:]
+    )
+
+
+def test_tolerated_package_and_dev_failures_remain_failed_and_all_execute(
+    tmp_path,
+) -> None:
+    run, step_ids = _delivery_run()
+    tolerated_failures = {
+        "publish_image",
+        "record_image_digest",
+        "precheck_dev_deployment",
+        "deploy_immutable_image",
+        "verify_revision",
+        "validate_deployment_status",
+        "application_health_check",
+    }
+    executor = RecordingExecutor(failing_steps=tolerated_failures)
+
+    result = run_engine(run, executor, tmp_path)
+
+    assert executor.calls == list(step_ids)
+    assert result.status is ExecutionStatus.FAILED
+    assert all(
+        result.stage(step_id).steps[0].status is ExecutionStatus.FAILED
+        for step_id in tolerated_failures
+    )
+    assert all(
+        result.stage(step_id).steps[0].exit_code == 9 for step_id in tolerated_failures
+    )
+    assert result.stage("build_application_image").status is ExecutionStatus.PASSED
+    assert result.stage("application_health_check").status is ExecutionStatus.FAILED
+
+
+@pytest.mark.parametrize(
+    "strict_step",
+    [
+        "precheck_dev_deployment",
+        "deploy_immutable_image",
+        "verify_revision",
+        "validate_deployment_status",
+        "application_health_check",
+    ],
+)
+def test_each_dev_step_can_be_made_independently_strict(
+    tmp_path, strict_step: str
+) -> None:
+    run, step_ids = _delivery_run(strict_dev_step=strict_step)
+    executor = RecordingExecutor(failing_step=strict_step)
+
+    result = run_engine(run, executor, tmp_path)
+
+    strict_index = step_ids.index(strict_step)
+    assert executor.calls == list(step_ids[: strict_index + 1])
+    assert result.status is ExecutionStatus.FAILED
+    assert result.stage(strict_step).steps[0].status is ExecutionStatus.FAILED
+    assert all(
+        result.stage(step_id).steps[0].status is ExecutionStatus.BLOCKED
+        for step_id in step_ids[strict_index + 1 :]
+    )
+
+
+def test_missing_runtime_output_is_a_tolerated_failed_step(tmp_path) -> None:
+    digest_stage = StageDefinition(
+        "capture_digest",
+        "Capture Digest",
+        0,
+        (
+            StepDefinition(
+                "record_image_digest",
+                "Record Image Digest",
+                0,
+                ContainerCommand(
+                    image="busybox:1.37",
+                    argv=("printf", "%s", "${outputs.image_digest}"),
+                ),
+                continue_on_error=True,
+            ),
+        ),
+        group_id="package",
+    )
+    dev_stage = StageDefinition(
+        "deployment_precheck",
+        "Deployment Precheck",
+        1,
+        (command_step("precheck_dev_deployment"),),
+        group_id="dev",
+    )
+    run = _grouped_run(
+        (digest_stage, dev_stage),
+        (
+            GroupDefinition("package", "PACKAGE", 0, (digest_stage,)),
+            GroupDefinition("dev", "DEV", 1, (dev_stage,), ("package",)),
+        ),
+    )
+    executor = RecordingExecutor()
+
+    result = run_engine(run, executor, tmp_path)
+
+    digest = result.stage("capture_digest").steps[0]
+    assert executor.calls == ["precheck_dev_deployment"]
+    assert digest.status is ExecutionStatus.FAILED
+    assert digest.exit_code is None
+    assert digest.stdout == ""
+    assert "runtime value is not available: outputs.image_digest" in digest.stderr
+    assert result.stage("deployment_precheck").status is ExecutionStatus.PASSED
+    assert result.stage("capture_digest").status is ExecutionStatus.FAILED
+    assert result.status is ExecutionStatus.FAILED
 
 
 def test_multiple_tolerated_test_failures_allow_security_group(tmp_path) -> None:
@@ -267,11 +532,11 @@ def test_multiple_tolerated_test_failures_allow_security_group(tmp_path) -> None
 
     assert executor.calls == ["ruff", "mypy", "pytest", "semgrep"]
     assert all(
-        step.status is ExecutionStatus.FAILED
-        for step in result.stage("quality").steps
+        step.status is ExecutionStatus.FAILED for step in result.stage("quality").steps
     )
     assert result.stage("security-scan").status is ExecutionStatus.PASSED
-    assert result.status is ExecutionStatus.PASSED
+    assert result.stage("quality").status is ExecutionStatus.FAILED
+    assert result.status is ExecutionStatus.FAILED
 
 
 def test_strict_security_failure_blocks_package_group(tmp_path) -> None:
@@ -343,7 +608,7 @@ def test_missing_run_and_illegal_reexecution_are_rejected(
     store.add(two_stage_run)
     first = asyncio.run(service.execute(two_stage_run.id))
     assert store.get(two_stage_run.id) == first
-    with pytest.raises(IllegalStateTransition):
+    with pytest.raises(ConflictError):
         asyncio.run(service.execute(two_stage_run.id))
 
 

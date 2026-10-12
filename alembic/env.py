@@ -22,6 +22,7 @@ if config.config_file_name is not None:
 target_metadata = [Base.metadata, ScmBase.metadata]
 VERSION_SCHEMA = Base.metadata.schema
 OWNED_SCHEMAS = {s for s in (VERSION_SCHEMA, SCM_SCHEMA) if s}
+MIGRATION_LOCK_ID = 6_413_322_941_370_871
 
 
 def include_name(name, type_, _parent_names) -> bool:
@@ -59,12 +60,23 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
-        for schema in sorted(OWNED_SCHEMAS):
-            connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema}"))
-        connection.commit()
-        _configure(connection=connection)
-        with context.begin_transaction():
-            context.run_migrations()
+        connection.execute(
+            text("SELECT pg_advisory_lock(:lock_id)"),
+            {"lock_id": MIGRATION_LOCK_ID},
+        )
+        try:
+            for schema in sorted(OWNED_SCHEMAS):
+                connection.execute(text(f"CREATE SCHEMA IF NOT EXISTS {schema}"))
+            connection.commit()
+            _configure(connection=connection)
+            with context.begin_transaction():
+                context.run_migrations()
+        finally:
+            connection.execute(
+                text("SELECT pg_advisory_unlock(:lock_id)"),
+                {"lock_id": MIGRATION_LOCK_ID},
+            )
+            connection.commit()
 
 
 if context.is_offline_mode():

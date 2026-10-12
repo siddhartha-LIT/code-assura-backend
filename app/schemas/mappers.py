@@ -39,6 +39,11 @@ from app.schemas.runs import (
     StageRunSummaryResponse,
     StepRunResponse,
 )
+from app.services.execution.security import (
+    SecretRedactor,
+    classify_log_level,
+    normalize_log_display,
+)
 
 
 def project_summary(project: Project) -> ProjectSummaryResponse:
@@ -105,6 +110,8 @@ def _step_definition(step: StepDefinition) -> StepDefinitionResponse:
             working_directory=step.operation.working_directory,
             timeout_seconds=step.operation.timeout_seconds,
             mount_docker_socket=step.operation.mount_docker_socket,
+            shared_cache=step.operation.shared_cache,
+            environment_names=[name for name, _value in step.operation.environment],
         )
     else:
         operation = ControlledCommandResponse(
@@ -202,6 +209,45 @@ def _step_run(step_run: StepRun, step_definition: StepDefinition) -> StepRunResp
         if isinstance(step_definition.operation, ContainerCommand)
         else None
     )
+    redactor = SecretRedactor()
+    stdout = redactor.redact(step_run.stdout)
+    stderr = redactor.redact(step_run.stderr)
+    ordered_content = (
+        [
+            ("stdout", redactor.redact(step_run.legacy_stdout)),
+            ("stderr", redactor.redact(step_run.legacy_stderr)),
+        ]
+        + [
+            (entry.stream, redactor.redact(entry.content))
+            for entry in step_run.log_entries
+        ]
+        if step_run.log_entries
+        else [("stdout", stdout), ("stderr", stderr)]
+    )
+    log_entries = [
+        {
+            "stream": stream,
+            "level": classify_log_level(message, stream),
+            "message": normalize_log_display(message),
+        }
+        for stream, content in ordered_content
+        for message in content.splitlines()
+        if message
+    ]
+    # The current UI maps stdout to INFO and stderr to ERROR. Preserve the
+    # original stream in log_entries, while projecting the compatibility
+    # fields by semantic severity so normal stderr is not painted as an error
+    # and real failures written to stdout are not painted as INFO.
+    display_stdout = "".join(
+        f"{entry['message']}\n"
+        for entry in log_entries
+        if entry["level"] not in {"ERROR", "FATAL"}
+    )
+    display_stderr = "".join(
+        f"{entry['message']}\n"
+        for entry in log_entries
+        if entry["level"] in {"ERROR", "FATAL"}
+    )
     return StepRunResponse(
         id=step_run.id,
         stage_run_id=step_run.stage_run_id,
@@ -223,8 +269,10 @@ def _step_run(step_run: StepRun, step_definition: StepDefinition) -> StepRunResp
         finished_at=step_run.finished_at,
         duration_seconds=step_run.duration_seconds,
         exit_code=step_run.exit_code,
-        stdout=step_run.stdout,
-        stderr=step_run.stderr,
+        stdout=display_stdout,
+        stderr=display_stderr,
+        log_entries=log_entries,
+        logs_truncated=step_run.logs_truncated,
     )
 
 

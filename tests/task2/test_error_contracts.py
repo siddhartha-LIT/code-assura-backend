@@ -49,6 +49,8 @@ def test_validation_error_has_structured_details_and_no_internal_input(harness) 
 
 
 def test_not_found_conflict_and_unsupported_envelopes_are_consistent(harness) -> None:
+    assert_safe_error(harness.client.get("/api/v1/not-a-real-route"), 404, "NOT_FOUND")
+
     missing = harness.client.get(
         "/api/v1/projects/00000000-0000-0000-0000-000000000001"
     )

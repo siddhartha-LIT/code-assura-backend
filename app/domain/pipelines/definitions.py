@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, field
 from typing import Any, TypeAlias
 
@@ -56,6 +57,8 @@ class ContainerCommand:
     working_directory: str | None = None
     timeout_seconds: int | None = None
     mount_docker_socket: bool = False
+    shared_cache: str | None = None
+    environment: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         require_text(self.image, "container image")
@@ -93,11 +96,24 @@ class ContainerCommand:
             raise DomainValidationError(
                 "container command timeout_seconds must be positive"
             )
+        if self.shared_cache not in {None, "trivy-db"}:
+            raise DomainValidationError("unsupported shared container cache")
+        names: set[str] = set()
+        for name, value in self.environment:
+            if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name):
+                raise DomainValidationError(
+                    "container environment names must use uppercase letters, digits, "
+                    "and underscores"
+                )
+            if name in names:
+                raise DomainValidationError(
+                    f"duplicate container environment variable: {name}"
+                )
+            require_text(value, f"container environment value for {name}")
+            names.add(name)
 
 
-StepOperation: TypeAlias = (
-    BuiltInActionReference | ControlledCommand | ContainerCommand
-)
+StepOperation: TypeAlias = BuiltInActionReference | ControlledCommand | ContainerCommand
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,7 +6,6 @@ from fastapi import APIRouter, Query
 from app.core.dependencies import Container
 from app.domain.pipelines.triggers import (
     PipelineTrigger,
-    TriggerType,
     WebhookContentType,
 )
 from app.domain.repositories.models import GitProvider

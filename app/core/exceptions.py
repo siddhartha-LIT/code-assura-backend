@@ -1,9 +1,12 @@
 """Application exceptions and the FastAPI handlers that map them to the
 shared error envelope."""
 
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
 from app.core.security import CredentialEncryptionNotConfigured
 from app.domain.common.errors import (
@@ -12,6 +15,8 @@ from app.domain.common.errors import (
 )
 
 # --- Application errors --------------------------------------------------
+
+logger = logging.getLogger(__name__)
 
 
 class ApplicationError(Exception):
@@ -58,6 +63,13 @@ def _response(
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    @app.exception_handler(HTTPException)
+    async def http_error_handler(
+        _request: Request, exc: HTTPException
+    ) -> JSONResponse:
+        code = "NOT_FOUND" if exc.status_code == 404 else "HTTP_ERROR"
+        return _response(exc.status_code, code, str(exc.detail))
+
     @app.exception_handler(RequestValidationError)
     async def request_validation_handler(
         _request: Request, exc: RequestValidationError
@@ -117,3 +129,10 @@ def register_exception_handlers(app: FastAPI) -> None:
         _request: Request, exc: CredentialEncryptionNotConfigured
     ) -> JSONResponse:
         return _response(503, "CREDENTIAL_ENCRYPTION_NOT_CONFIGURED", str(exc))
+
+    @app.exception_handler(Exception)
+    async def unexpected_error_handler(
+        _request: Request, exc: Exception
+    ) -> JSONResponse:
+        logger.exception("unhandled API error", exc_info=exc)
+        return _response(500, "INTERNAL_ERROR", "Internal server error")

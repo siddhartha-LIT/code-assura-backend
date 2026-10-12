@@ -1,3 +1,5 @@
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -13,8 +15,8 @@ from app.domain.pipelines.components import (
     PipelineComponent,
 )
 from app.domain.pipelines.definitions import (
-    ControlledCommand,
     ContainerCommand,
+    ControlledCommand,
     ResolvedPipelineDefinition,
 )
 from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
@@ -25,7 +27,7 @@ from app.domain.repositories.models import (
     Repository,
     RepositoryCredential,
 )
-from app.domain.runs.models import PipelineRun
+from app.domain.runs.models import PendingStepLogEntry, PipelineRun, StepLogEntry
 
 if TYPE_CHECKING:
     from app.services.execution.results import CommandExecutionResult
@@ -104,7 +106,22 @@ class PipelineDefinitionResolverPort(Protocol):
 
 class PipelineRunRepositoryPort(Protocol):
     def add(self, run: PipelineRun) -> None: ...
+    def claim(self, run_id: EntityId) -> PipelineRun | None: ...
     def replace(self, run: PipelineRun) -> None: ...
+    def append_step_log_entries(
+        self,
+        run_id: EntityId,
+        stage_run_id: EntityId,
+        step_run_id: EntityId,
+        entries: tuple[PendingStepLogEntry, ...],
+    ) -> tuple[StepLogEntry, ...]: ...
+    def list_log_entries(
+        self,
+        run_id: EntityId,
+        after_sequence: int,
+        limit: int,
+        step_run_id: EntityId | None = None,
+    ) -> tuple[tuple[StepLogEntry, ...], bool]: ...
     def get(self, run_id: EntityId) -> PipelineRun | None: ...
     def list_by_pipeline(
         self, pipeline_id: EntityId, offset: int, limit: int
@@ -113,12 +130,21 @@ class PipelineRunRepositoryPort(Protocol):
 
 class CommandExecutorPort(Protocol):
     async def execute(
-        self, command: ControlledCommand | ContainerCommand, workspace: Path
+        self,
+        command: ControlledCommand | ContainerCommand,
+        workspace: Path,
+        on_output: Callable[[str, str], None] | None = None,
+        execution_id: str | None = None,
     ) -> "CommandExecutionResult": ...
 
 
 class RunWorkspacePort(Protocol):
     def prepare(self, run_id: EntityId) -> Path: ...
+    def cleanup(self, run_id: EntityId) -> None: ...
+
+
+class DeploymentTargetLockPort(Protocol):
+    def acquire(self, target: str) -> AbstractAsyncContextManager[None]: ...
 
 
 # --- Git integration --------------------------------------------------------

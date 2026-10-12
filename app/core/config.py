@@ -52,6 +52,39 @@ class Settings(BaseSettings):
     pipeline_workspace_root: Path = Field(
         default=Path(".pipeline-workspaces"), alias="PIPELINE_WORKSPACE_ROOT"
     )
+    pipeline_max_concurrent_runs: int = Field(
+        default=4, ge=1, alias="PIPELINE_MAX_CONCURRENT_RUNS"
+    )
+    pipeline_cleanup_after_run: bool = Field(
+        default=False, alias="PIPELINE_CLEANUP_AFTER_RUN"
+    )
+    pipeline_log_batch_size: int = Field(
+        default=50, ge=1, alias="PIPELINE_LOG_BATCH_SIZE"
+    )
+    pipeline_log_flush_interval_seconds: float = Field(
+        default=0.5, gt=0, alias="PIPELINE_LOG_FLUSH_INTERVAL_SECONDS"
+    )
+    pipeline_log_batch_max_bytes: int = Field(
+        default=262_144, ge=1024, alias="PIPELINE_LOG_BATCH_MAX_BYTES"
+    )
+    pipeline_step_log_max_bytes: int = Field(
+        default=10_485_760, ge=65_536, alias="PIPELINE_STEP_LOG_MAX_BYTES"
+    )
+    pipeline_run_log_max_bytes: int = Field(
+        default=104_857_600, ge=65_536, alias="PIPELINE_RUN_LOG_MAX_BYTES"
+    )
+    pipeline_log_preview_max_bytes: int = Field(
+        default=262_144, ge=1024, alias="PIPELINE_LOG_PREVIEW_MAX_BYTES"
+    )
+    pipeline_log_detail_max_entries: int = Field(
+        default=2_000, ge=1, le=20_000, alias="PIPELINE_LOG_DETAIL_MAX_ENTRIES"
+    )
+    pipeline_executor_capture_max_bytes: int = Field(
+        default=262_144, ge=1024, alias="PIPELINE_EXECUTOR_CAPTURE_MAX_BYTES"
+    )
+    trivy_db_cache_volume: str = Field(
+        default="devsecops-trivy-db-cache", alias="TRIVY_DB_CACHE_VOLUME"
+    )
     docker_workspace_volume: str | None = Field(
         default=None, alias="DOCKER_WORKSPACE_VOLUME"
     )
@@ -60,9 +93,7 @@ class Settings(BaseSettings):
     )
     acr_login_server: str | None = Field(default=None, alias="ACR_LOGIN_SERVER")
     acr_repository: str | None = Field(default=None, alias="ACR_REPOSITORY")
-    azure_resource_group: str | None = Field(
-        default=None, alias="AZURE_RESOURCE_GROUP"
-    )
+    azure_resource_group: str | None = Field(default=None, alias="AZURE_RESOURCE_GROUP")
     azure_container_app_name: str | None = Field(
         default=None, alias="AZURE_CONTAINER_APP_NAME"
     )

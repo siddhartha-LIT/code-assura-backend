@@ -18,6 +18,15 @@ x-backend-env: &backend-env
 
   CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?set CREDENTIAL_ENCRYPTION_KEY in .env}
   PIPELINE_WORKSPACE_ROOT: /app/.pipeline-workspaces
+  PIPELINE_LOG_BATCH_SIZE: ${PIPELINE_LOG_BATCH_SIZE:-50}
+  PIPELINE_LOG_FLUSH_INTERVAL_SECONDS: ${PIPELINE_LOG_FLUSH_INTERVAL_SECONDS:-0.5}
+  PIPELINE_LOG_BATCH_MAX_BYTES: ${PIPELINE_LOG_BATCH_MAX_BYTES:-262144}
+  PIPELINE_STEP_LOG_MAX_BYTES: ${PIPELINE_STEP_LOG_MAX_BYTES:-10485760}
+  PIPELINE_RUN_LOG_MAX_BYTES: ${PIPELINE_RUN_LOG_MAX_BYTES:-104857600}
+  PIPELINE_LOG_PREVIEW_MAX_BYTES: ${PIPELINE_LOG_PREVIEW_MAX_BYTES:-262144}
+  PIPELINE_LOG_DETAIL_MAX_ENTRIES: ${PIPELINE_LOG_DETAIL_MAX_ENTRIES:-2000}
+  PIPELINE_EXECUTOR_CAPTURE_MAX_BYTES: ${PIPELINE_EXECUTOR_CAPTURE_MAX_BYTES:-262144}
+  TRIVY_DB_CACHE_VOLUME: ${TRIVY_DB_CACHE_VOLUME:-devsecops-trivy-db-cache}
   DOCKER_WORKSPACE_VOLUME: devsecops-pipeline-workspaces
   ACR_LOGIN_SERVER: ${ACR_LOGIN_SERVER:-}
   ACR_REPOSITORY: ${ACR_REPOSITORY:-}
@@ -50,7 +59,8 @@ services:
         ]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 60
+      start_period: 60s
 
 
   olap-db:
@@ -92,6 +102,8 @@ services:
       - "upgrade"
       - "head"
 
+    restart: "no"
+
     environment: *backend-env
 
     depends_on:
@@ -119,9 +131,24 @@ services:
       migrate:
         condition: service_completed_successfully
 
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready')"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
 
 volumes:
   oltp_data:
   olap_data:
   pipeline_workspaces:
     name: devsecops-pipeline-workspaces
+  trivy_db_cache:
+    name: devsecops-trivy-db-cache

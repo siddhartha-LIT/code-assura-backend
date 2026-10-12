@@ -71,6 +71,8 @@ class ContainerCommandResponse(BaseModel):
     working_directory: str | None
     timeout_seconds: int | None
     mount_docker_socket: bool = False
+    shared_cache: str | None = None
+    environment_names: list[str] = Field(default_factory=list)
 
 
 class StepDefinitionResponse(BaseModel):

@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -50,6 +50,12 @@ class StageCountersResponse(BaseModel):
     running_steps: int
 
 
+class StepLogEntryResponse(BaseModel):
+    stream: Literal["stdout", "stderr"]
+    level: Literal["DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "FATAL"]
+    message: str
+
+
 class StepRunResponse(BaseModel):
     id: UUID
     stage_run_id: UUID
@@ -69,6 +75,27 @@ class StepRunResponse(BaseModel):
     exit_code: int | None
     stdout: str
     stderr: str
+    log_entries: list[StepLogEntryResponse] = Field(default_factory=list)
+    logs_truncated: bool = False
+
+
+class RunLogRecordResponse(BaseModel):
+    id: UUID
+    pipeline_run_id: UUID
+    step_run_id: UUID
+    sequence: int
+    run_sequence: int
+    stream: Literal["stdout", "stderr"]
+    level: Literal["DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "FATAL"]
+    content: str
+    message: str
+    created_at: datetime
+
+
+class RunLogPageResponse(BaseModel):
+    entries: list[RunLogRecordResponse]
+    next_sequence: int
+    has_more: bool
 
 
 class StageRunSummaryResponse(BaseModel):

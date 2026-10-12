@@ -20,19 +20,31 @@ _RUNTIME_VARIABLE = re.compile(
     r"triggered_by|commit_author|commit_message|commit_timestamp|pull_request_number)"
     r"|outputs\.[a-z][a-z0-9_]*)\}"
 )
+_WORKSPACE_ENV_VARIABLE = re.compile(r"\$\{workspace_env\.[A-Z][A-Z0-9_]*\}")
+_SENSITIVE_ENV_NAME = re.compile(
+    r"(?:PASSWORD|TOKEN|PAT|API_KEY|SECRET|DATABASE_URL|CONNECTION_STRING)$"
+)
 _ANY_INTERPOLATION = re.compile(r"\$\{[^}]+\}")
 
 # Bump when resolver semantics can change the persisted resolved definition.
 # It is part of publish_yaml's immutable content identity so old definitions
 # are never reused after a resolver behavior change.
-PIPELINE_YAML_RESOLVER_VERSION = "3"
+PIPELINE_YAML_RESOLVER_VERSION = "6"
+
+_SCANNER_DEFAULTS: dict[str, str] = {
+    "scanner_exclude_csv": (".sdlc,.venv,venv,.git,node_modules,alembic,docs,scripts"),
+    "scanner_exclude_regex": (
+        r"(^|/)(\.sdlc|\.venv|venv|\.git|node_modules|alembic|docs|scripts)(/|$)"
+    ),
+    "trivy_severity": "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL",
+}
 
 
 class PipelineYamlResolver:
     """Parses the strict, shell-free pipeline.yaml contract."""
 
     def __init__(self, config_values: dict[str, Any]) -> None:
-        self._config_values = config_values
+        self._config_values = {**_SCANNER_DEFAULTS, **config_values}
 
     def resolve(self, config: PipelineConfigVersion) -> ResolvedPipelineDefinition:
         try:
@@ -64,9 +76,7 @@ class PipelineYamlResolver:
             stages=stages,
         )
 
-    def _group(
-        self, value: Any, index: int, first_stage_order: int
-    ) -> GroupDefinition:
+    def _group(self, value: Any, index: int, first_stage_order: int) -> GroupDefinition:
         location = f"groups[{index}]"
         data = self._mapping(value, location)
         self._only_keys(
@@ -106,9 +116,7 @@ class PipelineYamlResolver:
     ) -> StageDefinition:
         location = f"groups[{group_index}].stages[{stage_index}]"
         data = self._mapping(value, location)
-        self._only_keys(
-            data, {"name", "display_name", "depends_on", "steps"}, location
-        )
+        self._only_keys(data, {"name", "display_name", "depends_on", "steps"}, location)
         stage_id = self._identifier(data, "name", location)
         steps_data = self._list(data, "steps", location)
         if not steps_data:
@@ -131,9 +139,7 @@ class PipelineYamlResolver:
     def _step(
         self, value: Any, group_index: int, stage_index: int, step_index: int
     ) -> StepDefinition:
-        location = (
-            f"groups[{group_index}].stages[{stage_index}].steps[{step_index}]"
-        )
+        location = f"groups[{group_index}].stages[{stage_index}].steps[{step_index}]"
         data = self._mapping(value, location)
         self._only_keys(
             data,
@@ -148,6 +154,8 @@ class PipelineYamlResolver:
                 "working_directory",
                 "timeout_seconds",
                 "mount_docker_socket",
+                "shared_cache",
+                "environment",
                 "continue_on_error",
                 "if_files_all",
                 "if_files_none",
@@ -179,6 +187,10 @@ class PipelineYamlResolver:
                     data.get("mount_docker_socket", False),
                     f"{location}.mount_docker_socket",
                 ),
+                shared_cache=self._optional_text(
+                    data.get("shared_cache"), f"{location}.shared_cache"
+                ),
+                environment=self._environment(data.get("environment", {}), location),
             )
         else:
             reference = self._text(data.get("uses"), f"{location}.uses")
@@ -239,13 +251,12 @@ class PipelineYamlResolver:
                     f"{location} references a non-scalar configuration value"
                 )
             return (
-                str(resolved).lower()
-                if isinstance(resolved, bool)
-                else str(resolved)
+                str(resolved).lower() if isinstance(resolved, bool) else str(resolved)
             )
 
         resolved = _VARIABLE.sub(replace, text)
         unresolved = _RUNTIME_VARIABLE.sub("", resolved)
+        unresolved = _WORKSPACE_ENV_VARIABLE.sub("", unresolved)
         if _ANY_INTERPOLATION.search(unresolved):
             raise DomainValidationError(
                 f"{location} contains an unsupported interpolation expression"
@@ -256,9 +267,26 @@ class PipelineYamlResolver:
         if not isinstance(value, list):
             raise DomainValidationError(f"{location} must be an array")
         return tuple(
-            self._text(item, f"{location}[{index}]")
-            for index, item in enumerate(value)
+            self._text(item, f"{location}[{index}]") for index, item in enumerate(value)
         )
+
+    def _environment(self, value: Any, location: str) -> tuple[tuple[str, str], ...]:
+        entries = self._mapping(value, f"{location}.environment")
+        result: list[tuple[str, str]] = []
+        for name, raw_value in sorted(entries.items()):
+            item_location = f"{location}.environment.{name}"
+            resolved = self._interpolate_text(raw_value, item_location)
+            reference = _WORKSPACE_ENV_VARIABLE.fullmatch(resolved)
+            if _WORKSPACE_ENV_VARIABLE.search(resolved) and reference is None:
+                raise DomainValidationError(
+                    f"{item_location} must be one complete workspace_env reference"
+                )
+            if _SENSITIVE_ENV_NAME.search(name) and reference is None:
+                raise DomainValidationError(
+                    f"{item_location} must use a workspace_env reference"
+                )
+            result.append((name, resolved))
+        return tuple(result)
 
     @staticmethod
     def _boolean(value: Any, location: str) -> bool:

@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import tempfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
@@ -13,12 +14,18 @@ from app.domain.pipelines.definitions import BuiltInActionReference
 from app.domain.pipelines.paths import validate_dockerfile_directory
 from app.domain.runs.models import PipelineRun
 from app.services.execution.results import CommandExecutionResult
+from app.services.execution.security import SecretRedactor
+from app.services.execution.stream_capture import BoundedStreamCapture
 from app.services.repository_service import RepositoryIntegrationService
 
 
 class ActionHandler(Protocol):
     async def execute(
-        self, action: BuiltInActionReference, run: PipelineRun, workspace: Path
+        self,
+        action: BuiltInActionReference,
+        run: PipelineRun,
+        workspace: Path,
+        on_output: Callable[[str, str], None] | None = None,
     ) -> CommandExecutionResult: ...
 
 
@@ -42,17 +49,9 @@ class ActionRegistry:
     def supports(self, reference: str) -> bool:
         return reference in self._handlers
 
-
-class SecretRedactor:
-    def __init__(self, *secrets: str) -> None:
-        self._secrets = tuple(
-            sorted((value for value in secrets if value), key=len, reverse=True)
-        )
-
-    def redact(self, value: str) -> str:
-        for secret in self._secrets:
-            value = value.replace(secret, "***")
-        return value
+    def concurrency_target(self, reference: str) -> str | None:
+        target = getattr(self.lookup(reference), "concurrency_target", None)
+        return target if isinstance(target, str) and target else None
 
 
 class SourceCheckoutAction:
@@ -60,7 +59,11 @@ class SourceCheckoutAction:
         self._repositories = repositories
 
     async def execute(
-        self, action: BuiltInActionReference, run: PipelineRun, workspace: Path
+        self,
+        action: BuiltInActionReference,
+        run: PipelineRun,
+        workspace: Path,
+        on_output: Callable[[str, str], None] | None = None,
     ) -> CommandExecutionResult:
         started_at = datetime.now(UTC)
         if run.repository_id is None or run.source_commit is None:
@@ -118,6 +121,11 @@ class SourceCheckoutAction:
                 result = await self._run(command, workspace, env)
                 outputs.append(redactor.redact(result[0]))
                 errors.append(redactor.redact(result[1]))
+                if on_output is not None:
+                    if result[0]:
+                        on_output("stdout", redactor.redact(result[0]))
+                    if result[1]:
+                        on_output("stderr", redactor.redact(result[1]))
                 if result[2] != 0:
                     return CommandExecutionResult(
                         stdout="".join(outputs),
@@ -125,18 +133,25 @@ class SourceCheckoutAction:
                         exit_code=result[2],
                         started_at=started_at,
                         finished_at=datetime.now(UTC),
+                        stdout_streamed=on_output is not None,
+                        stderr_streamed=on_output is not None,
                     )
             actual_sha = outputs[-1].strip()
             if actual_sha.lower() != run.source_commit.lower():
                 return self._failure(
                     started_at, "checked out commit does not match resolved commit"
                 )
+            message = f"Checked out {actual_sha}\n"
+            if on_output is not None:
+                on_output("stdout", message)
             return CommandExecutionResult(
-                stdout=f"Checked out {actual_sha}\n",
+                stdout="".join(outputs) + message,
                 stderr="".join(errors),
                 exit_code=0,
                 started_at=started_at,
                 finished_at=datetime.now(UTC),
+                stdout_streamed=on_output is not None,
+                stderr_streamed=on_output is not None,
             )
         finally:
             askpass.unlink(missing_ok=True)
@@ -175,7 +190,10 @@ class SourceCheckoutAction:
 
 
 async def _command(
-    argv: tuple[str, ...], *, outputs: tuple[tuple[str, str], ...] = ()
+    argv: tuple[str, ...],
+    *,
+    outputs: tuple[tuple[str, str], ...] = (),
+    on_output: Callable[[str, str], None] | None = None,
 ) -> CommandExecutionResult:
     started_at = datetime.now(UTC)
     try:
@@ -184,7 +202,26 @@ async def _command(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await process.communicate()
+        stdout_capture = BoundedStreamCapture(262_144)
+        stderr_capture = BoundedStreamCapture(262_144)
+
+        async def consume(
+            stream: asyncio.StreamReader | None,
+            name: str,
+            capture: BoundedStreamCapture,
+        ) -> None:
+            if stream is None:
+                return
+            while chunk := await stream.read(4096):
+                capture.append(chunk)
+                if on_output is not None:
+                    on_output(name, chunk.decode(errors="replace"))
+
+        await asyncio.gather(
+            consume(process.stdout, "stdout", stdout_capture),
+            consume(process.stderr, "stderr", stderr_capture),
+            process.wait(),
+        )
     except OSError as exc:
         return CommandExecutionResult(
             stdout="",
@@ -194,12 +231,16 @@ async def _command(
             finished_at=datetime.now(UTC),
         )
     return CommandExecutionResult(
-        stdout=stdout.decode(errors="replace"),
-        stderr=stderr.decode(errors="replace"),
+        stdout=stdout_capture.text(),
+        stderr=stderr_capture.text(),
         exit_code=process.returncode,
         started_at=started_at,
         finished_at=datetime.now(UTC),
         outputs=outputs if process.returncode == 0 else (),
+        stdout_streamed=on_output is not None,
+        stderr_streamed=on_output is not None,
+        stdout_truncated=stdout_capture.truncated,
+        stderr_truncated=stderr_capture.truncated,
     )
 
 
@@ -244,7 +285,11 @@ class ContainerBuildAction:
         self._repository = (acr_repository or "").strip("/")
 
     async def execute(
-        self, action, run: PipelineRun, workspace: Path
+        self,
+        action,
+        run: PipelineRun,
+        workspace: Path,
+        on_output: Callable[[str, str], None] | None = None,
     ) -> CommandExecutionResult:
         started_at = datetime.now(UTC)
         try:
@@ -281,19 +326,24 @@ class ContainerBuildAction:
             else f"sdlc-local/{run.pipeline_id}"
         )
         source_suffix = (run.source_commit or "unknown")[:12]
-        image_reference = f"{prefix}:{source_suffix}-{str(run.id)[:8]}"
-        return await _command(
-            (
-                "docker",
-                "build",
-                "--file",
-                str(dockerfile),
-                "--tag",
-                image_reference,
-                str(context),
-            ),
-            outputs=(("image_reference", image_reference),),
+        run_identity = str(run.id).replace("-", "")
+        image_reference = f"{prefix}:{source_suffix}-{run_identity}"
+        command = (
+            "docker",
+            "build",
+            "--file",
+            str(dockerfile),
+            "--tag",
+            image_reference,
+            str(context),
         )
+        outputs = (
+            ("image_ref", image_reference),
+            ("image_reference", image_reference),
+        )
+        if on_output is None:
+            return await _command(command, outputs=outputs)
+        return await _command(command, outputs=outputs, on_output=on_output)
 
 
 class RegistryPublishAction:
@@ -303,7 +353,11 @@ class RegistryPublishAction:
         self._server = (acr_login_server or "").rstrip("/")
 
     async def execute(
-        self, action, run: PipelineRun, workspace: Path
+        self,
+        action,
+        run: PipelineRun,
+        workspace: Path,
+        on_output: Callable[[str, str], None] | None = None,
     ) -> CommandExecutionResult:
         started_at = datetime.now(UTC)
         image_reference = run.output_values().get("image_reference")
@@ -318,11 +372,14 @@ class RegistryPublishAction:
             )
         registry_name = self._server.split(".", 1)[0]
         login = await _command(
-            ("az", "acr", "login", "--name", registry_name, "--output", "none")
+            ("az", "acr", "login", "--name", registry_name, "--output", "none"),
+            on_output=on_output,
         )
         if not login.succeeded:
             return login
-        pushed = await _command(("docker", "push", image_reference))
+        pushed = await _command(
+            ("docker", "push", image_reference), on_output=on_output
+        )
         if not pushed.succeeded:
             return pushed
         inspect = await _command(
@@ -333,7 +390,8 @@ class RegistryPublishAction:
                 "--format",
                 "{{json .RepoDigests}}",
                 image_reference,
-            )
+            ),
+            on_output=on_output,
         )
         if not inspect.succeeded:
             return inspect
@@ -348,13 +406,20 @@ class RegistryPublishAction:
             return SourceCheckoutAction._failure(
                 started_at, "published image digest could not be determined"
             )
+        publish_message = f"\nPublished immutable image: {immutable}\n"
+        if on_output is not None:
+            on_output("stdout", publish_message)
         return CommandExecutionResult(
-            stdout=pushed.stdout + f"\nPublished immutable image: {immutable}\n",
+            stdout=pushed.stdout + publish_message,
             stderr=pushed.stderr,
             exit_code=0,
             started_at=started_at,
             finished_at=datetime.now(UTC),
             outputs=(("image_digest", immutable),),
+            stdout_streamed=on_output is not None,
+            stderr_streamed=on_output is not None,
+            stdout_truncated=pushed.stdout_truncated,
+            stderr_truncated=pushed.stderr_truncated,
         )
 
 
@@ -369,8 +434,20 @@ class AzureContainerAppDeployAction:
         self._app = app_name or ""
         self._health_url = health_url or ""
 
+    @property
+    def concurrency_target(self) -> str | None:
+        if not self._group or not self._app:
+            return None
+        return (
+            f"azure-container-app:dev:{self._group.casefold()}:{self._app.casefold()}"
+        )
+
     async def execute(
-        self, action, run: PipelineRun, workspace: Path
+        self,
+        action,
+        run: PipelineRun,
+        workspace: Path,
+        on_output: Callable[[str, str], None] | None = None,
     ) -> CommandExecutionResult:
         started_at = datetime.now(UTC)
         operation = str(action.input_values().get("operation", "deploy"))
@@ -392,7 +469,7 @@ class AzureContainerAppDeployAction:
                 datetime.now(UTC),
             )
         if operation == "deploy":
-            return await _command(
+            result = await _command(
                 (
                     "az",
                     "containerapp",
@@ -403,27 +480,54 @@ class AzureContainerAppDeployAction:
                     self._app,
                     "--image",
                     digest,
+                    "--query",
+                    "properties.latestRevisionName",
                     "--output",
-                    "none",
+                    "tsv",
+                ),
+                on_output=on_output,
+            )
+            if not result.succeeded:
+                return result
+            revision_name = result.stdout.strip()
+            if not revision_name:
+                return SourceCheckoutAction._failure(
+                    started_at, "Azure did not return the deployed revision name"
                 )
+            return CommandExecutionResult(
+                result.stdout,
+                result.stderr,
+                0,
+                started_at,
+                datetime.now(UTC),
+                outputs=(("revision_name", revision_name),),
+                stdout_streamed=result.stdout_streamed,
+                stderr_streamed=result.stderr_streamed,
+                stdout_truncated=result.stdout_truncated,
+                stderr_truncated=result.stderr_truncated,
             )
         if operation in {"revision", "status"}:
-            query = "[?properties.active].{name:name,state:properties.runningState}|[0]"
+            revision_name = run.output_values().get("revision_name")
+            if not revision_name:
+                return SourceCheckoutAction._failure(
+                    started_at, "run-specific deployed revision name is missing"
+                )
             result = await _command(
                 (
                     "az",
                     "containerapp",
                     "revision",
-                    "list",
+                    "show",
                     "--resource-group",
                     self._group,
                     "--name",
                     self._app,
-                    "--query",
-                    query,
+                    "--revision",
+                    revision_name,
                     "--output",
                     "json",
-                )
+                ),
+                on_output=on_output,
             )
             if not result.succeeded:
                 return result
@@ -435,9 +539,17 @@ class AzureContainerAppDeployAction:
                 )
             if not revision:
                 return SourceCheckoutAction._failure(
-                    started_at, "Azure returned no active revision"
+                    started_at, "Azure returned no matching revision"
                 )
-            unhealthy = operation == "status" and revision.get("state") not in {
+            returned_name = str(revision.get("name", ""))
+            if returned_name != revision_name:
+                return SourceCheckoutAction._failure(
+                    started_at,
+                    "Azure returned a different revision than this run deployed",
+                )
+            properties = revision.get("properties") or {}
+            state = properties.get("runningState", revision.get("state"))
+            unhealthy = operation == "status" and state not in {
                 "Running",
                 "Healthy",
             }
@@ -451,12 +563,34 @@ class AzureContainerAppDeployAction:
                 0,
                 started_at,
                 datetime.now(UTC),
-                outputs=(("revision_name", str(revision.get("name", ""))),),
+                outputs=(("revision_name", revision_name),),
+                stdout_streamed=result.stdout_streamed,
+                stderr_streamed=result.stderr_streamed,
+                stdout_truncated=result.stdout_truncated,
+                stderr_truncated=result.stderr_truncated,
             )
         if operation == "health":
+            revision_name = run.output_values().get("revision_name")
+            if not revision_name:
+                return SourceCheckoutAction._failure(
+                    started_at, "run-specific deployed revision name is missing"
+                )
+            revision = await self.execute(
+                BuiltInActionReference(
+                    action.action_name,
+                    action.action_version,
+                    inputs=(("operation", "status"),),
+                ),
+                run,
+                workspace,
+                on_output,
+            )
+            if not revision.succeeded:
+                return revision
             if not self._health_url:
                 return CommandExecutionResult(
-                    "No application health URL is configured; health check skipped\n",
+                    f"Revision {revision_name} is healthy; no application health URL "
+                    "is configured\n",
                     "",
                     0,
                     started_at,

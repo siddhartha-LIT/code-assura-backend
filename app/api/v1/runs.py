@@ -18,9 +18,16 @@ from app.schemas.runs import (
     PipelineRunCreateRequest,
     PipelineRunDetailResponse,
     PipelineRunSummaryResponse,
+    RunLogPageResponse,
+    RunLogRecordResponse,
     StageRunDetailResponse,
     StageRunSummaryResponse,
     StepRunResponse,
+)
+from app.services.execution.security import (
+    SecretRedactor,
+    classify_log_level,
+    normalize_log_display,
 )
 
 router = APIRouter(tags=["pipeline-runs"])
@@ -41,8 +48,9 @@ def create_local_pipeline_run(
     run = container.local_pipeline_runs.prepare(
         pipeline_id, payload.repository_id, payload.branch
     )
-    background_tasks.add_task(container.pipeline_execution.execute, run.id)
-    return pipeline_run_detail(run)
+    claimed = container.pipeline_execution.claim(run.id)
+    background_tasks.add_task(container.pipeline_execution.execute_claimed, claimed)
+    return pipeline_run_detail(claimed)
 
 
 @router.post(
@@ -91,6 +99,43 @@ def get_pipeline_run(run_id: UUID, container: Container) -> PipelineRunDetailRes
     return pipeline_run_detail(container.pipeline_runs.get(run_id))
 
 
+@router.get("/runs/{run_id}/logs", response_model=RunLogPageResponse)
+def get_pipeline_run_logs(
+    run_id: UUID,
+    container: Container,
+    after_sequence: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=1_000)] = 250,
+    step_run_id: UUID | None = None,
+) -> RunLogPageResponse:
+    entries, has_more = container.pipeline_runs.logs(
+        run_id, after_sequence, limit, step_run_id
+    )
+    redactor = SecretRedactor()
+    records = []
+    for entry in entries:
+        content = redactor.redact(entry.content)
+        message = normalize_log_display(content)
+        records.append(
+            RunLogRecordResponse(
+                id=entry.id,
+                pipeline_run_id=entry.pipeline_run_id,
+                step_run_id=entry.step_run_id,
+                sequence=entry.sequence,
+                run_sequence=entry.run_sequence,
+                stream=entry.stream,
+                level=classify_log_level(message, entry.stream),
+                content=content,
+                message=message,
+                created_at=entry.created_at,
+            )
+        )
+    return RunLogPageResponse(
+        entries=records,
+        next_sequence=(records[-1].run_sequence if records else after_sequence),
+        has_more=has_more,
+    )
+
+
 @router.post("/runs/{run_id}/execute", response_model=PipelineRunDetailResponse)
 async def execute_pipeline_run(
     run_id: UUID, container: Container
@@ -137,7 +182,18 @@ def get_stage_run(
     run_id: UUID, stage_definition_id: str, container: Container
 ) -> StageRunDetailResponse:
     run = container.pipeline_runs.get(run_id)
-    stage = container.pipeline_runs.stage(run_id, stage_definition_id)
+    stage = next(
+        (
+            item
+            for item in run.stages
+            if item.stage_definition_id == stage_definition_id
+        ),
+        None,
+    )
+    if stage is None:
+        from app.core.exceptions import EntityNotFoundError
+
+        raise EntityNotFoundError("stage run", stage_definition_id)
     return stage_run_detail(run, stage)
 
 
@@ -152,6 +208,24 @@ def get_step_run(
     container: Container,
 ) -> StepRunResponse:
     run = container.pipeline_runs.get(run_id)
-    stage = container.pipeline_runs.stage(run_id, stage_definition_id)
-    step = container.pipeline_runs.step(run_id, stage_definition_id, step_definition_id)
+    stage = next(
+        (
+            item
+            for item in run.stages
+            if item.stage_definition_id == stage_definition_id
+        ),
+        None,
+    )
+    if stage is None:
+        from app.core.exceptions import EntityNotFoundError
+
+        raise EntityNotFoundError("stage run", stage_definition_id)
+    step = next(
+        (item for item in stage.steps if item.step_definition_id == step_definition_id),
+        None,
+    )
+    if step is None:
+        from app.core.exceptions import EntityNotFoundError
+
+        raise EntityNotFoundError("step run", step_definition_id)
     return step_run_detail(run, stage, step)

@@ -35,6 +35,29 @@ def test_simple_command_captures_stdout_stderr_exit_code_and_timestamps(
     assert result.duration_seconds >= 0
 
 
+def test_incremental_output_matches_final_stdout_and_stderr(tmp_path) -> None:
+    chunks: dict[str, list[str]] = {"stdout": [], "stderr": []}
+    command = ControlledCommand(
+        (
+            sys.executable,
+            "-c",
+            "import sys; print('first'); print('warning stream', file=sys.stderr)",
+        )
+    )
+
+    result = asyncio.run(
+        LocalProcessExecutor().execute(
+            command,
+            tmp_path,
+            lambda stream, chunk: chunks[stream].append(chunk),
+        )
+    )
+
+    assert "".join(chunks["stdout"]) == result.stdout
+    assert "".join(chunks["stderr"]) == result.stderr
+    assert result.exit_code == 0
+
+
 def test_non_zero_exit_code_is_captured(tmp_path) -> None:
     result = execute(
         ControlledCommand((sys.executable, "-c", "raise SystemExit(7)")),

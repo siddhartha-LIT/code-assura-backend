@@ -8,6 +8,53 @@ from app.domain.pipelines.definitions import ResolvedPipelineDefinition
 from app.domain.pipelines.models import PipelineConfigVersion
 from app.domain.runs.status import TERMINAL_STATUSES, ExecutionStatus
 
+MAX_STEP_LOG_CONTENT_LENGTH = 65_536
+
+
+@dataclass(frozen=True, slots=True)
+class PendingStepLogEntry:
+    step_run_id: EntityId
+    stream: str
+    content: str
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    id: EntityId = field(default_factory=new_entity_id)
+
+    def __post_init__(self) -> None:
+        if self.stream not in {"stdout", "stderr"}:
+            raise DomainValidationError(f"unknown step log stream: {self.stream}")
+        if not self.content:
+            raise DomainValidationError("step log content must not be empty")
+        if len(self.content) > MAX_STEP_LOG_CONTENT_LENGTH:
+            raise DomainValidationError(
+                "step log content exceeds the maximum entry length"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class StepLogEntry:
+    pipeline_run_id: EntityId
+    step_run_id: EntityId
+    sequence: int
+    run_sequence: int
+    stream: str
+    content: str
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    id: EntityId = field(default_factory=new_entity_id)
+
+    def __post_init__(self) -> None:
+        if self.sequence < 1:
+            raise DomainValidationError("step log sequence must be positive")
+        if self.run_sequence < 1:
+            raise DomainValidationError("run log sequence must be positive")
+        if self.stream not in {"stdout", "stderr"}:
+            raise DomainValidationError(f"unknown step log stream: {self.stream}")
+        if not self.content:
+            raise DomainValidationError("step log content must not be empty")
+        if len(self.content) > MAX_STEP_LOG_CONTENT_LENGTH:
+            raise DomainValidationError(
+                "step log content exceeds the maximum entry length"
+            )
+
 
 @dataclass(frozen=True, slots=True)
 class StepRun:
@@ -19,10 +66,25 @@ class StepRun:
     exit_code: int | None = None
     stdout: str = ""
     stderr: str = ""
+    legacy_stdout: str = ""
+    legacy_stderr: str = ""
+    log_entries: tuple[StepLogEntry, ...] = ()
+    logs_truncated: bool = False
     id: EntityId = field(default_factory=new_entity_id)
 
     def __post_init__(self) -> None:
         require_text(self.step_definition_id, "step run definition id")
+        previous_sequence = 0
+        for entry in self.log_entries:
+            if entry.step_run_id != self.id:
+                raise DomainValidationError(
+                    "step log entry must reference its containing step run"
+                )
+            if entry.sequence <= previous_sequence:
+                raise DomainValidationError(
+                    "step log entry sequences must be strictly increasing"
+                )
+            previous_sequence = entry.sequence
         if (
             self.started_at is not None
             and self.finished_at is not None

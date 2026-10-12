@@ -351,6 +351,13 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
         "pip_audit",
         "trivy_repository",
         "trivy_built_image",
+        "publish_image",
+        "record_image_digest",
+        "precheck_dev_deployment",
+        "deploy_immutable_image",
+        "verify_revision",
+        "validate_deployment_status",
+        "application_health_check",
     }
     steps = {
         step.step_id: step
@@ -370,16 +377,216 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
         "install_quality_toolchain",
         "build_application_image",
         "record_image_metadata",
-        "publish_image",
-        "record_image_digest",
-        "precheck_dev_deployment",
-        "deploy_immutable_image",
-        "verify_revision",
-        "validate_deployment_status",
-        "application_health_check",
     }
     assert strict_steps <= steps.keys()
     assert all(not steps[step_id].continue_on_error for step_id in strict_steps)
+    semgrep = steps["semgrep"]
+    assert isinstance(semgrep.operation, ContainerCommand)
+    assert "--error" not in semgrep.operation.argv
+    assert semgrep.continue_on_error is True
+
+    restored = _resolved_from_json(
+        str(definition.id),
+        str(definition.config_version_id),
+        _resolved_to_json(definition),
+    )
+    restored_steps = {
+        step.step_id: step for stage in restored.stages for step in stage.steps
+    }
+    assert {
+        step_id: restored_steps[step_id].continue_on_error for step_id in steps
+    } == {step_id: step.continue_on_error for step_id, step in steps.items()}
+
+
+@pytest.mark.parametrize(
+    ("files", "selected_detection", "selected_install"),
+    [
+        (
+            ("requirements.txt",),
+            "requirements_detected",
+            "install_requirements",
+        ),
+        (("pyproject.toml",), "pyproject_detected", "install_pyproject"),
+        (("setup.py",), "setup_detected", "install_setup"),
+        ((), "simple_python_repository", None),
+        (
+            ("requirements.txt", "pyproject.toml", "setup.py"),
+            "requirements_detected",
+            "install_requirements",
+        ),
+    ],
+)
+def test_dependency_manifest_conditions_select_one_strategy(
+    tmp_path, files, selected_detection, selected_install
+) -> None:
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "templates"
+        / "python-pipeline.yaml"
+    ).read_text(encoding="utf-8")
+    definition = PipelineYamlResolver(
+        {
+            "language": "python",
+            "runtime_version": "3.12",
+            "framework": "FastAPI",
+            "artifact_type": "oci_container",
+            "coverage_threshold": 0,
+            "dockerfile_directory": ".",
+            "docker_build_context": "/workspace",
+            "dockerfile_path": "/workspace/Dockerfile",
+        }
+    ).resolve(_config(source))
+    steps = {
+        step.step_id: step
+        for group in definition.groups
+        for stage in group.stages
+        for step in stage.steps
+    }
+    for filename in files:
+        (tmp_path / filename).write_text("fixture", encoding="utf-8")
+
+    detection_ids = {
+        "requirements_detected",
+        "pyproject_detected",
+        "setup_detected",
+        "simple_python_repository",
+    }
+    install_ids = {"install_requirements", "install_pyproject", "install_setup"}
+    selected_detections = {
+        step_id
+        for step_id in detection_ids
+        if PipelineExecutionEngine._condition_matches(steps[step_id], tmp_path)
+    }
+    selected_installs = {
+        step_id
+        for step_id in install_ids
+        if PipelineExecutionEngine._condition_matches(steps[step_id], tmp_path)
+    }
+
+    assert selected_detections == {selected_detection}
+    assert selected_installs == ({selected_install} if selected_install else set())
+
+
+def test_backend_python_template_trivy_commands_use_single_severity_argument() -> None:
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "templates"
+        / "python-pipeline.yaml"
+    ).read_text(encoding="utf-8")
+    definition = PipelineYamlResolver(
+        {
+            "language": "python",
+            "runtime_version": "3.11",
+            "framework": "FastAPI",
+            "artifact_type": "oci_container",
+            "coverage_threshold": 0,
+            "dockerfile_directory": ".",
+            "docker_build_context": "/workspace",
+            "dockerfile_path": "/workspace/Dockerfile",
+        }
+    ).resolve(_config(source))
+    steps = {step.step_id: step for stage in definition.stages for step in stage.steps}
+
+    repository = steps["trivy_repository"]
+    assert isinstance(repository.operation, ContainerCommand)
+    assert repository.operation.argv[0] == "fs"
+    assert repository.operation.argv[-1] == "/workspace"
+    assert repository.operation.argv.count("/workspace") == 1
+    assert (
+        repository.operation.argv[repository.operation.argv.index("--severity") + 1]
+        == "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
+    )
+    assert repository.operation.argv[
+        repository.operation.argv.index("--exit-code") + 1
+    ] == "0"
+    assert repository.operation.argv[
+        repository.operation.argv.index("--scanners") + 1
+    ] == "vuln"
+    assert repository.operation.argv[
+        repository.operation.argv.index("--detection-priority") + 1
+    ] == "comprehensive"
+    assert repository.operation.argv[
+        repository.operation.argv.index("--file-patterns") + 1
+    ].startswith("pip:requirements")
+    assert "--list-all-pkgs" in repository.operation.argv
+    assert (
+        repository.operation.argv[repository.operation.argv.index("--output") + 1]
+        == "/workspace/.sdlc/trivy-repository.json"
+    )
+    assert repository.operation.shared_cache == "trivy-db"
+    assert repository.operation.argv.count("/workspace") == 1
+    assert repository.continue_on_error is True
+
+    image = steps["trivy_built_image"]
+    assert isinstance(image.operation, ContainerCommand)
+    assert image.operation.argv[0] == "image"
+    assert image.operation.argv[-1] == "${outputs.image_reference}"
+    assert image.operation.argv.count("${outputs.image_reference}") == 1
+    assert image.operation.argv[image.operation.argv.index("--severity") + 1] == (
+        "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
+    )
+    assert image.operation.argv[image.operation.argv.index("--exit-code") + 1] == "0"
+    assert image.operation.argv[image.operation.argv.index("--scanners") + 1] == (
+        "vuln"
+    )
+    assert image.operation.argv[
+        image.operation.argv.index("--detection-priority") + 1
+    ] == "comprehensive"
+    assert "--list-all-pkgs" in image.operation.argv
+    assert image.operation.argv[image.operation.argv.index("--output") + 1] == (
+        "/workspace/.sdlc/trivy-image.json"
+    )
+    assert image.operation.shared_cache == "trivy-db"
+    assert image.operation.argv.count("${outputs.image_reference}") == 1
+    assert image.continue_on_error is True
+
+
+def test_backend_python_template_bandit_excludes_runtime_directories() -> None:
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "templates"
+        / "python-pipeline.yaml"
+    ).read_text(encoding="utf-8")
+    definition = PipelineYamlResolver(
+        {
+            "language": "python",
+            "runtime_version": "3.11",
+            "framework": "FastAPI",
+            "artifact_type": "oci_container",
+            "coverage_threshold": 0,
+            "dockerfile_directory": ".",
+            "docker_build_context": "/workspace",
+            "dockerfile_path": "/workspace/Dockerfile",
+        }
+    ).resolve(_config(source))
+    bandit = next(
+        step
+        for stage in definition.stages
+        for step in stage.steps
+        if step.step_id == "bandit"
+    )
+
+    assert isinstance(bandit.operation, ContainerCommand)
+    assert bandit.operation.argv == (
+        ".sdlc/venv/bin/bandit",
+        "-r",
+        ".",
+        "-x",
+        "./.sdlc,./.venv,./venv,./.git,./node_modules",
+        "-f",
+        "json",
+        "-o",
+        ".sdlc/bandit.json",
+        "--exit-zero",
+    )
+    exclusions = bandit.operation.argv[4].split(",")
+    assert exclusions == ["./.sdlc", "./.venv", "./venv", "./.git", "./node_modules"]
+    assert "tests" not in exclusions
+    assert "B101" not in bandit.operation.argv
+    assert bandit.continue_on_error is True
 
 
 def test_nested_dockerfile_directory_resolves_validation_and_build() -> None:
@@ -614,7 +821,11 @@ def test_db_backed_local_run_ignores_stale_resolved_definition_context() -> None
         service,
         PipelineRunService(run_store, pipelines, configs, definitions),
     )
-    execution = SimpleNamespace(execute=AsyncMock())
+    execute_claimed = AsyncMock()
+    execution = SimpleNamespace(
+        claim=run_store.claim,
+        execute_claimed=execute_claimed,
+    )
     container = ApplicationContainer(
         local_pipeline_runs=local_runs,
         pipeline_execution=execution,
@@ -629,7 +840,8 @@ def test_db_backed_local_run_ignores_stale_resolved_definition_context() -> None
     assert response.status_code == 201, response.text
     run = run_store.get(UUID(response.json()["id"]))
     assert run is not None
-    execution.execute.assert_awaited_once_with(run.id)
+    execute_claimed.assert_awaited_once()
+    assert execute_claimed.await_args.args[0].id == run.id
     assert run.config_version.version == 2
     assert run.config_version.id != stale.id
     assert run.config_version.content_hash != legacy_hash

@@ -3,7 +3,7 @@ from threading import RLock
 from typing import TypeVar
 from uuid import UUID
 
-from app.core.exceptions import ConflictError
+from app.core.exceptions import ConflictError, EntityNotFoundError
 from app.domain.common.identifiers import EntityId
 from app.domain.pipelines.components import (
     SUPPORTED_FRAMEWORKS,
@@ -23,7 +23,9 @@ from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
 from app.domain.pipelines.triggers import PipelineTrigger
 from app.domain.projects.models import Project, ProjectStatus
 from app.domain.repositories.models import Repository, RepositoryCredential
-from app.domain.runs.models import PipelineRun
+from app.domain.runs.models import PendingStepLogEntry, PipelineRun, StepLogEntry
+from app.domain.runs.state_machine import transition
+from app.domain.runs.status import ExecutionStatus
 
 T = TypeVar("T")
 
@@ -300,6 +302,9 @@ class InMemoryResolvedDefinitionRepository:
 class InMemoryPipelineRunRepository:
     def __init__(self) -> None:
         self._items: dict[EntityId, PipelineRun] = {}
+        self._log_sequences: dict[EntityId, int] = {}
+        self._run_log_sequences: dict[EntityId, int] = {}
+        self._log_entries_by_id: dict[EntityId, StepLogEntry] = {}
         self._lock = RLock()
 
     def add(self, run: PipelineRun) -> None:
@@ -309,6 +314,105 @@ class InMemoryPipelineRunRepository:
     def replace(self, run: PipelineRun) -> None:
         with self._lock:
             self._items[run.id] = run
+
+    def claim(self, run_id: EntityId) -> PipelineRun | None:
+        with self._lock:
+            run = self._items.get(run_id)
+            if run is None or run.status is not ExecutionStatus.PENDING:
+                return None
+            claimed = transition(run, ExecutionStatus.QUEUED)
+            self._items[run_id] = claimed
+            return claimed
+
+    def append_step_log_entries(
+        self,
+        run_id: EntityId,
+        stage_run_id: EntityId,
+        step_run_id: EntityId,
+        entries: tuple[PendingStepLogEntry, ...],
+    ) -> tuple[StepLogEntry, ...]:
+        if not entries:
+            return ()
+        if any(entry.step_run_id != step_run_id for entry in entries):
+            raise ValueError("step log entry belongs to another step run")
+        with self._lock:
+            run = self._items[run_id]
+            stage = next(item for item in run.stages if item.id == stage_run_id)
+            step = next(item for item in stage.steps if item.id == step_run_id)
+            persisted: list[StepLogEntry] = []
+            new_entries: list[StepLogEntry] = []
+            for entry in entries:
+                existing = self._log_entries_by_id.get(entry.id)
+                if existing is not None:
+                    if (
+                        existing.pipeline_run_id != run_id
+                        or existing.step_run_id != step_run_id
+                        or existing.stream != entry.stream
+                        or existing.content != entry.content
+                    ):
+                        raise ValueError(
+                            "log record id was reused for different content"
+                        )
+                    persisted.append(existing)
+                    continue
+                sequence = self._log_sequences.get(step_run_id, 0) + 1
+                run_sequence = self._run_log_sequences.get(run_id, 0) + 1
+                stored = StepLogEntry(
+                    id=entry.id,
+                    pipeline_run_id=run_id,
+                    step_run_id=step_run_id,
+                    sequence=sequence,
+                    run_sequence=run_sequence,
+                    stream=entry.stream,
+                    content=entry.content,
+                    created_at=entry.created_at,
+                )
+                self._log_sequences[step_run_id] = sequence
+                self._run_log_sequences[run_id] = run_sequence
+                self._log_entries_by_id[entry.id] = stored
+                new_entries.append(stored)
+                persisted.append(stored)
+            stdout = step.stdout + "".join(
+                entry.content for entry in new_entries if entry.stream == "stdout"
+            )
+            stderr = step.stderr + "".join(
+                entry.content for entry in new_entries if entry.stream == "stderr"
+            )
+            updated = replace(
+                step,
+                stdout=stdout,
+                stderr=stderr,
+                log_entries=step.log_entries + tuple(new_entries),
+            )
+            self._items[run_id] = run.replace_stage(stage.replace_step(updated))
+            return tuple(persisted)
+
+    def list_log_entries(
+        self,
+        run_id: EntityId,
+        after_sequence: int,
+        limit: int,
+        step_run_id: EntityId | None = None,
+    ) -> tuple[tuple[StepLogEntry, ...], bool]:
+        with self._lock:
+            run = self._items.get(run_id)
+            if run is None:
+                raise EntityNotFoundError("pipeline run", run_id)
+            if step_run_id is not None and not any(
+                step.id == step_run_id for stage in run.stages for step in stage.steps
+            ):
+                raise EntityNotFoundError("step run", step_run_id)
+            entries = sorted(
+                (
+                    entry
+                    for entry in self._log_entries_by_id.values()
+                    if entry.pipeline_run_id == run_id
+                    and entry.run_sequence > after_sequence
+                    and (step_run_id is None or entry.step_run_id == step_run_id)
+                ),
+                key=lambda entry: entry.run_sequence,
+            )
+            return tuple(entries[:limit]), len(entries) > limit
 
     def get(self, run_id: EntityId) -> PipelineRun | None:
         with self._lock:

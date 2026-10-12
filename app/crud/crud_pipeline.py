@@ -232,6 +232,8 @@ def _serialize_operation(op):
             "working_directory": op.working_directory,
             "timeout_seconds": op.timeout_seconds,
             "mount_docker_socket": op.mount_docker_socket,
+            "shared_cache": op.shared_cache,
+            "environment": dict(op.environment),
         }
     raise ValueError(f"Unsupported operation type: {type(op)}")
 
@@ -258,6 +260,8 @@ def _deserialize_operation(data: dict):
             working_directory=data.get("working_directory"),
             timeout_seconds=data.get("timeout_seconds"),
             mount_docker_socket=data.get("mount_docker_socket", False),
+            shared_cache=data.get("shared_cache"),
+            environment=tuple(sorted(data.get("environment", {}).items())),
         )
     raise ValueError(f"Unknown operation type: {data['type']}")
 

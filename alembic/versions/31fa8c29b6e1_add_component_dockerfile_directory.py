@@ -51,8 +51,8 @@ def upgrade() -> None:
     # Repair a partially applied/drifted schema before enforcing NOT NULL.
     op.execute(
         sa.text(
-            f'UPDATE {_SCHEMA}.{_TABLE} SET {_COLUMN} = :default '
-            f'WHERE {_COLUMN} IS NULL'
+            f"UPDATE {_SCHEMA}.{_TABLE} SET {_COLUMN} = :default "
+            f"WHERE {_COLUMN} IS NULL"
         ).bindparams(default=".")
     )
     op.alter_column(

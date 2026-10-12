@@ -36,6 +36,7 @@ from app.services.execution.engine import (
     PipelineExecutionEngine,
     PipelineExecutionService,
 )
+from app.services.execution.locks import LocalDeploymentTargetLock
 from app.services.integrations.git_providers import HttpGitProviderValidator
 from app.services.local_pipeline_service import LocalPipelineRunService
 from app.services.repository_service import (
@@ -81,6 +82,7 @@ def _build(
     credentials,
     repositories,
     triggers,
+    deployment_locks=None,
 ) -> ApplicationContainer:
     provider_client = httpx.Client(
         timeout=httpx.Timeout(settings.upstream_timeout_seconds)
@@ -121,13 +123,27 @@ def _build(
         ),
     )
     workspace = LocalRunWorkspace(settings.pipeline_workspace_root)
+    deployment_locks = deployment_locks or LocalDeploymentTargetLock()
     execution_service = PipelineExecutionService(
         runs,
         PipelineExecutionEngine(
-            LocalCommandExecutor(settings.docker_workspace_volume),
+            LocalCommandExecutor(
+                settings.docker_workspace_volume,
+                settings.pipeline_executor_capture_max_bytes,
+                settings.trivy_db_cache_volume,
+            ),
             workspace,
             actions,
+            deployment_locks,
+            settings.pipeline_log_batch_size,
+            settings.pipeline_log_flush_interval_seconds,
+            settings.pipeline_log_batch_max_bytes,
+            settings.pipeline_step_log_max_bytes,
+            settings.pipeline_log_preview_max_bytes,
         ),
+        settings.pipeline_max_concurrent_runs,
+        workspace,
+        settings.pipeline_cleanup_after_run,
     )
     local_runs = LocalPipelineRunService(
         repository_integrations,
@@ -189,7 +205,8 @@ def build_production_container() -> ApplicationContainer:
     from app.crud.crud_repository import SqlCredentialStore, SqlRepositoryStore
     from app.crud.crud_run import SqlPipelineRunRepository
     from app.crud.crud_trigger import SqlPipelineTriggerRepository
-    from app.db.session import SessionLocal
+    from app.db.session import SessionFactory, SessionLocal, engine
+    from app.services.execution.locks import PostgresDeploymentTargetLock
 
     return _build(
         SqlProjectRepository(SessionLocal),
@@ -197,8 +214,14 @@ def build_production_container() -> ApplicationContainer:
         SqlPipelineConfigRepository(SessionLocal),
         SqlPipelineComponentRepository(SessionLocal),
         SqlResolvedDefinitionRepository(SessionLocal),
-        SqlPipelineRunRepository(SessionLocal),
+        SqlPipelineRunRepository(
+            SessionFactory,
+            settings.pipeline_run_log_max_bytes,
+            settings.pipeline_step_log_max_bytes,
+            settings.pipeline_log_detail_max_entries,
+        ),
         SqlCredentialStore(SessionLocal),
         SqlRepositoryStore(SessionLocal),
         SqlPipelineTriggerRepository(SessionLocal),
+        PostgresDeploymentTargetLock(engine),
     )

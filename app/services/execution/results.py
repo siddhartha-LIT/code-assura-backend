@@ -11,6 +11,10 @@ class CommandExecutionResult:
     finished_at: datetime
     timed_out: bool = False
     outputs: tuple[tuple[str, str], ...] = ()
+    stdout_streamed: bool = False
+    stderr_streamed: bool = False
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
 
     @property
     def succeeded(self) -> bool:

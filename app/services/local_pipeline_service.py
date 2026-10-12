@@ -99,6 +99,14 @@ class LocalPipelineRunService:
                 "dockerfile_directory": dockerfile_directory,
                 "docker_build_context": workspace_directory,
                 "dockerfile_path": f"{workspace_directory}/Dockerfile",
+                "scanner_exclude_csv": (
+                    ".sdlc,.venv,venv,.git,node_modules,alembic,docs,scripts"
+                ),
+                "scanner_exclude_regex": (
+                    r"(^|/)(\.sdlc|\.venv|venv|\.git|node_modules|"
+                    r"alembic|docs|scripts)(/|$)"
+                ),
+                "trivy_severity": "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL",
             },
         )
         definition = self._configs.get_resolved_definition(config.id)

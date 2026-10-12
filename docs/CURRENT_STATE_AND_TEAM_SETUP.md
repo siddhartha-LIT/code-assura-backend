@@ -385,6 +385,9 @@ failure as a source failure.
 
 ## 11. Source-of-truth files
 
+For the complete workflow for adding a group, stage, step, action, variable or
+report, use [Adding pipeline groups, stages and steps](ADDING_PIPELINE_STAGES.md).
+
 | Concern | File |
 | --- | --- |
 | Backend application wiring | `app/core/container.py` |

@@ -6,7 +6,10 @@ import pytest
 
 from app.domain.pipelines.definitions import BuiltInActionReference
 from app.services.execution import actions
-from app.services.execution.actions import ContainerBuildAction
+from app.services.execution.actions import (
+    AzureContainerAppDeployAction,
+    ContainerBuildAction,
+)
 from app.services.execution.docker import DockerContainerExecutor
 
 
@@ -88,3 +91,80 @@ def test_docker_run_volume_mount_still_uses_daemon_visible_path(
         f"{PurePosixPath('/var/lib/docker/volumes/pipeline/_data') / workspace.name}"
         ",dst=/workspace"
     )
+
+
+def test_same_commit_uses_different_run_specific_image_tags(
+    tmp_path, run_factory, monkeypatch
+) -> None:
+    workspace = tmp_path / "run-id"
+    workspace.mkdir()
+    (workspace / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    references = []
+
+    async def command(argv, *, outputs=()):
+        references.append(dict(outputs)["image_reference"])
+        started = actions.datetime.now(actions.UTC)
+        return actions.CommandExecutionResult(
+            "", "", 0, started, started, outputs=outputs
+        )
+
+    monkeypatch.setattr(actions, "_command", command)
+    action = ContainerBuildAction(None, None, None)
+    first = run_factory()
+    second = run_factory()
+    asyncio.run(action.execute(_action("."), first, workspace))
+    asyncio.run(action.execute(_action("."), second, workspace))
+
+    assert first.source_commit == second.source_commit
+    assert references[0] != references[1]
+    assert str(first.id).replace("-", "") in references[0]
+    assert str(second.id).replace("-", "") in references[1]
+
+
+def test_deployment_verifies_the_revision_created_by_that_run(
+    tmp_path, run_factory, monkeypatch
+) -> None:
+    commands = []
+
+    async def command(argv, *, outputs=(), on_output=None):
+        commands.append(argv)
+        started = actions.datetime.now(actions.UTC)
+        if "update" in argv:
+            stdout = "orders--run-specific\n"
+        else:
+            stdout = (
+                '{"name":"orders--run-specific",'
+                '"properties":{"runningState":"Running"}}'
+            )
+        return actions.CommandExecutionResult(
+            stdout, "", 0, started, started, outputs=outputs
+        )
+
+    monkeypatch.setattr(actions, "_command", command)
+    handler = AzureContainerAppDeployAction("dev-rg", "orders", None)
+    run = run_factory().with_outputs((("image_digest", "registry/orders@sha256:abc"),))
+    deploy = asyncio.run(
+        handler.execute(
+            BuiltInActionReference(
+                "azure.container-app.deploy", "1", (("operation", "deploy"),)
+            ),
+            run,
+            tmp_path,
+        )
+    )
+    run = run.with_outputs(deploy.outputs)
+    status = asyncio.run(
+        handler.execute(
+            BuiltInActionReference(
+                "azure.container-app.deploy", "1", (("operation", "status"),)
+            ),
+            run,
+            tmp_path,
+        )
+    )
+
+    assert deploy.outputs == (("revision_name", "orders--run-specific"),)
+    assert status.succeeded
+    assert "--revision" in commands[1]
+    assert commands[1][commands[1].index("--revision") + 1] == "orders--run-specific"
+    assert "list" not in commands[1]

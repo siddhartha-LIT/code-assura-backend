@@ -27,8 +27,9 @@ engine = create_engine(
 )
 
 # The oltp schema is created by migrations (migrations/env.py), never on import.
+SessionFactory = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 SessionLocal = scoped_session(
-    sessionmaker(autocommit=False, autoflush=False, bind=engine),
+    SessionFactory,
     scopefunc=_session_scope,
 )
 

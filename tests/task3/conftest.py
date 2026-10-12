@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -119,7 +120,10 @@ class RecordingExecutor:
         self.calls = [] if self.calls is None else self.calls
 
     async def execute(
-        self, command: ControlledCommand, workspace: Path
+        self,
+        command: ControlledCommand,
+        workspace: Path,
+        on_output: Callable[[str, str], None] | None = None,
     ) -> CommandExecutionResult:
         step_id = command.argv[-1]
         self.calls.append(step_id)
@@ -134,6 +138,10 @@ class RecordingExecutor:
             started_at=started,
             finished_at=datetime.now(UTC),
         )
+        if on_output is not None:
+            on_output("stdout", self.last_result.stdout)
+            if self.last_result.stderr:
+                on_output("stderr", self.last_result.stderr)
         return self.last_result
 
 

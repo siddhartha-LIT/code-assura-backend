@@ -13,7 +13,12 @@ from app.models.pipeline import (
 )
 from app.models.project import ProjectModel
 from app.models.repository import RepositoryCredentialModel, RepositoryModel
-from app.models.run import PipelineRunModel, StageRunModel, StepRunModel
+from app.models.run import (
+    PipelineRunModel,
+    StageRunModel,
+    StepLogEntryModel,
+    StepRunModel,
+)
 from app.models.trigger import GitHubWebhookDeliveryModel, PipelineTriggerModel
 
 __all__ = [
@@ -30,6 +35,7 @@ __all__ = [
     "RepositoryModel",
     "ResolvedDefinitionModel",
     "StageRunModel",
+    "StepLogEntryModel",
     "StepRunModel",
     "SupportedComponentLanguageModel",
     "SupportedLanguageFrameworkModel",

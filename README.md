@@ -176,6 +176,8 @@ before running verification.
 
 ## Documentation
 
+- [Adding pipeline groups, stages and steps](docs/ADDING_PIPELINE_STAGES.md) -
+  end-to-end extension flow, examples, affected files, tests and rollout
 - [Current state and team setup](docs/CURRENT_STATE_AND_TEAM_SETUP.md) - source
   of truth for cross-repository setup and output parity
 - [Local pipeline implementation](docs/LOCAL_PIPELINE_IMPLEMENTATION.md) -

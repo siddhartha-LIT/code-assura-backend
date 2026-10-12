@@ -6,6 +6,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 from app.domain.pipelines.triggers import TriggerType
+from app.models.repository import RepositoryModel
 
 trigger_type_enum = Enum(
     TriggerType,
@@ -28,11 +29,11 @@ class PipelineTriggerModel(Base):
         String(36), ForeignKey("pipelines.id"), nullable=False
     )
     repository_id: Mapped[UUID] = mapped_column(
-        Uuid, nullable=False
+        Uuid,
+        ForeignKey(RepositoryModel.id, use_alter=True),
+        nullable=False,
     )
-    trigger_type: Mapped[TriggerType] = mapped_column(
-        trigger_type_enum, nullable=False
-    )
+    trigger_type: Mapped[TriggerType] = mapped_column(trigger_type_enum, nullable=False)
     branch: Mapped[str] = mapped_column(String(255), nullable=False)
     webhook_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     webhook_url: Mapped[str] = mapped_column(String(1024), nullable=False, default="")

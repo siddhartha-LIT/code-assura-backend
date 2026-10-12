@@ -1,10 +1,21 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, Integer, JSON, String, Text, Uuid
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    Uuid,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.repository import RepositoryModel
 
 
 class PipelineRunModel(Base):
@@ -19,7 +30,13 @@ class PipelineRunModel(Base):
     source_commit: Mapped[str | None] = mapped_column(String(255), nullable=True)
     source_branch: Mapped[str | None] = mapped_column(String(255), nullable=True)
     repository_id: Mapped[UUID | None] = mapped_column(
-        Uuid, nullable=True
+        Uuid,
+        ForeignKey(
+            RepositoryModel.id,
+            name="fk_pipeline_runs_repository_id",
+            use_alter=True,
+        ),
+        nullable=True,
     )
     trigger_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
     triggered_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -42,6 +59,8 @@ class PipelineRunModel(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+    log_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    log_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
 class StageRunModel(Base):
@@ -77,3 +96,55 @@ class StepRunModel(Base):
     exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     stdout: Mapped[str] = mapped_column(Text, nullable=False, default="")
     stderr: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    log_sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    log_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class StepLogEntryModel(Base):
+    __tablename__ = "step_log_entries"
+    __table_args__ = (
+        CheckConstraint(
+            "stream IN ('stdout', 'stderr')", name="ck_step_log_entries_stream"
+        ),
+        CheckConstraint(
+            "sequence > 0 AND run_sequence > 0",
+            name="ck_step_log_entries_positive_sequences",
+        ),
+        CheckConstraint(
+            "length(content) <= 65536",
+            name="ck_step_log_entries_content_length",
+        ),
+        Index(
+            "ix_step_log_entries_step_sequence",
+            "step_run_id",
+            "sequence",
+            unique=True,
+        ),
+        Index(
+            "ix_step_log_entries_run_sequence",
+            "pipeline_run_id",
+            "run_sequence",
+            unique=True,
+        ),
+        Index(
+            "ix_step_log_entries_run_step_cursor",
+            "pipeline_run_id",
+            "step_run_id",
+            "run_sequence",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    pipeline_run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("pipeline_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    step_run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("step_runs.id", ondelete="CASCADE"), nullable=False
+    )
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    run_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    stream: Mapped[str] = mapped_column(String(10), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

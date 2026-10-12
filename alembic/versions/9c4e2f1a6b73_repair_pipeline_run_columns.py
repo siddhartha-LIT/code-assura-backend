@@ -1,4 +1,4 @@
-﻿"""repair missing pipeline run columns
+"""repair missing pipeline run columns
 
 Revision ID: 9c4e2f1a6b73
 Revises: 7d61c8a9452e
@@ -8,8 +8,8 @@ Create Date: 2026-10-07
 from collections.abc import Callable, Sequence
 
 import sqlalchemy as sa
-from alembic import op
 
+from alembic import op
 
 revision: str = "9c4e2f1a6b73"
 down_revision: str | Sequence[str] | None = "7d61c8a9452e"

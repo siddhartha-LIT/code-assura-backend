@@ -24,8 +24,15 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        container.close()
+        try:
+            if uses_database:
+                from app.db.schema import require_compatible_schema
+                from app.db.session import engine
+
+                require_compatible_schema(engine)
+            yield
+        finally:
+            container.close()
 
     application = FastAPI(title="DevSecOps Backend", version="0.1.0", lifespan=lifespan)
     application.add_middleware(
@@ -40,6 +47,7 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     application.state.container = container
+    application.state.uses_database = uses_database
     register_exception_handlers(application)
     application.include_router(api_router)
 

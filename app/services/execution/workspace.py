@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 from app.domain.common.identifiers import EntityId
@@ -10,6 +11,18 @@ class LocalRunWorkspace:
         self._root = root
 
     def prepare(self, run_id: EntityId) -> Path:
-        workspace = self._root.resolve() / str(run_id)
+        workspace = self._workspace(run_id)
         workspace.mkdir(parents=True, exist_ok=True)
+        return workspace
+
+    def cleanup(self, run_id: EntityId) -> None:
+        workspace = self._workspace(run_id)
+        if workspace.exists():
+            shutil.rmtree(workspace)
+
+    def _workspace(self, run_id: EntityId) -> Path:
+        root = self._root.resolve()
+        workspace = (root / str(run_id)).resolve()
+        if workspace.parent != root:
+            raise ValueError("run workspace must be an exact child of workspace root")
         return workspace

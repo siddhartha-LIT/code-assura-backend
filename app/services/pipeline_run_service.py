@@ -6,7 +6,7 @@ from app.core.exceptions import (
     OperationNotReadyError,
 )
 from app.domain.common.identifiers import EntityId, new_entity_id
-from app.domain.runs.models import PipelineRun, StageRun, StepRun
+from app.domain.runs.models import PipelineRun, StageRun, StepLogEntry, StepRun
 from app.services.ports import (
     PipelineConfigRepositoryPort,
     PipelineRepositoryPort,
@@ -111,6 +111,15 @@ class PipelineRunService:
         if self._pipelines.get(pipeline_id) is None:
             raise EntityNotFoundError("pipeline", pipeline_id)
         return self._runs.list_by_pipeline(pipeline_id, offset, limit)
+
+    def logs(
+        self,
+        run_id: EntityId,
+        after_sequence: int,
+        limit: int,
+        step_run_id: EntityId | None = None,
+    ) -> tuple[tuple[StepLogEntry, ...], bool]:
+        return self._runs.list_log_entries(run_id, after_sequence, limit, step_run_id)
 
     def stage(self, run_id: EntityId, stage_definition_id: str) -> StageRun:
         run = self.get(run_id)
