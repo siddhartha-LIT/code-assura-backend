@@ -4,6 +4,9 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth.dependencies import get_authenticated_principal
+from app.auth.models import ActorType, AuthenticatedPrincipal
+from app.auth.permissions import Role
 from app.core.container import ApplicationContainer
 from app.crud.memory import (
     InMemoryPipelineComponentRepository,
@@ -42,6 +45,7 @@ class Task2Harness:
     container: ApplicationContainer
     client: TestClient
     run_store: InMemoryPipelineRunRepository
+    principal: AuthenticatedPrincipal
 
     def seed_pipeline(
         self,
@@ -163,6 +167,21 @@ def harness() -> Task2Harness:
         pipeline_components=PipelineComponentService(components, pipelines),
         pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
     )
-    client = TestClient(create_app(container))
-    yield Task2Harness(container=container, client=client, run_store=runs)
+    principal = AuthenticatedPrincipal(
+        subject="task2-owner",
+        issuer="https://tests.orvion.invalid",
+        actor_type=ActorType.USER,
+        user_id=UUID("00000000-0000-0000-0000-000000000101"),
+        organization_id=UUID("00000000-0000-0000-0000-000000000201"),
+        roles=frozenset({Role.ORGANIZATION_OWNER.value}),
+    )
+    app = create_app(container)
+    app.dependency_overrides[get_authenticated_principal] = lambda: principal
+    client = TestClient(app)
+    yield Task2Harness(
+        container=container,
+        client=client,
+        run_store=runs,
+        principal=principal,
+    )
     client.close()

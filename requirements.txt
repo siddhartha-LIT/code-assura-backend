@@ -17,6 +17,7 @@ clickhouse-connect==0.8.18
 cryptography==45.0.7
 httpx==0.28.1
 PyYAML==6.0.3
+azure-identity==1.25.2
 
 # Tooling
 pytest==9.1.1

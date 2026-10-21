@@ -472,13 +472,25 @@ class SqlPipelineRunRepository:
         after_sequence: int,
         limit: int,
         step_run_id: EntityId | None = None,
+        stage_run_id: EntityId | None = None,
     ) -> tuple[tuple[StepLogEntry, ...], bool]:
         with self._session_factory() as session:
             if session.get(PipelineRunModel, str(run_id)) is None:
                 raise EntityNotFoundError("pipeline run", run_id)
+            if stage_run_id is not None:
+                scoped_stage = (
+                    session.query(StageRunModel.id)
+                    .filter(
+                        StageRunModel.id == str(stage_run_id),
+                        StageRunModel.pipeline_run_id == str(run_id),
+                    )
+                    .first()
+                )
+                if scoped_stage is None:
+                    raise EntityNotFoundError("stage run", stage_run_id)
             if step_run_id is not None:
                 scoped_step = (
-                    session.query(StepRunModel.id)
+                    session.query(StepRunModel.id, StepRunModel.stage_run_id)
                     .join(StageRunModel, StepRunModel.stage_run_id == StageRunModel.id)
                     .filter(
                         StepRunModel.id == str(step_run_id),
@@ -488,12 +500,20 @@ class SqlPipelineRunRepository:
                 )
                 if scoped_step is None:
                     raise EntityNotFoundError("step run", step_run_id)
+                if stage_run_id is not None and scoped_step.stage_run_id != str(
+                    stage_run_id
+                ):
+                    raise EntityNotFoundError("step run", step_run_id)
             query = session.query(StepLogEntryModel).filter(
                 StepLogEntryModel.pipeline_run_id == str(run_id),
                 StepLogEntryModel.run_sequence > after_sequence,
             )
             if step_run_id is not None:
                 query = query.filter(StepLogEntryModel.step_run_id == str(step_run_id))
+            elif stage_run_id is not None:
+                query = query.join(
+                    StepRunModel, StepLogEntryModel.step_run_id == StepRunModel.id
+                ).filter(StepRunModel.stage_run_id == str(stage_run_id))
             rows = query.order_by(StepLogEntryModel.run_sequence).limit(limit + 1).all()
             return (
                 tuple(

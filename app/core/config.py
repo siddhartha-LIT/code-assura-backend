@@ -11,6 +11,11 @@ ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
 # Postgres schema, next to the pipeline tables in `oltp`.
 SCM_SCHEMA = "scm"
 
+# Authentication, tenant membership, sessions, and audit records are isolated
+# from the delivery data model. Tenant ownership still flows from projects.
+IDENTITY_SCHEMA = "identity"
+INTEGRATIONS_SCHEMA = "integrations"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -82,6 +87,29 @@ class Settings(BaseSettings):
     pipeline_executor_capture_max_bytes: int = Field(
         default=262_144, ge=1024, alias="PIPELINE_EXECUTOR_CAPTURE_MAX_BYTES"
     )
+    execution_job_lease_seconds: int = Field(
+        default=120, alias="EXECUTION_JOB_LEASE_SECONDS", ge=30, le=3600
+    )
+    execution_job_max_attempts: int = Field(
+        default=3, alias="EXECUTION_JOB_MAX_ATTEMPTS", ge=1, le=10
+    )
+    execution_job_retry_delay_seconds: int = Field(
+        default=30, alias="EXECUTION_JOB_RETRY_DELAY_SECONDS", ge=1, le=3600
+    )
+    execution_tenant_concurrency: int = Field(
+        default=2, alias="EXECUTION_TENANT_CONCURRENCY", ge=1, le=32
+    )
+    execution_runner_mode: str = Field(
+        default="disabled",
+        alias="EXECUTION_RUNNER_MODE",
+        pattern="^(disabled|isolated|legacy_host)$",
+    )
+    allow_unsafe_legacy_host_execution: bool = Field(
+        default=False, alias="ALLOW_UNSAFE_LEGACY_HOST_EXECUTION"
+    )
+    execution_shutdown_grace_seconds: int = Field(
+        default=15, alias="EXECUTION_SHUTDOWN_GRACE_SECONDS", ge=1, le=120
+    )
     trivy_db_cache_volume: str = Field(
         default="devsecops-trivy-db-cache", alias="TRIVY_DB_CACHE_VOLUME"
     )
@@ -100,10 +128,61 @@ class Settings(BaseSettings):
     application_health_url: str | None = Field(
         default=None, alias="APPLICATION_HEALTH_URL"
     )
+    azure_management_endpoint: str = Field(
+        default="https://management.azure.com",
+        alias="AZURE_MANAGEMENT_ENDPOINT",
+    )
+    azure_allow_local_cli_auth: bool = Field(
+        default=False, alias="AZURE_ALLOW_LOCAL_CLI_AUTH"
+    )
+    azure_federated_token_file: str | None = Field(
+        default=None, alias="AZURE_FEDERATED_TOKEN_FILE"
+    )
+    azure_runner_execution_enabled: bool = Field(
+        default=False, alias="AZURE_RUNNER_EXECUTION_ENABLED"
+    )
+    azure_runner_approved_resource_ids: str = Field(
+        default="", alias="AZURE_RUNNER_APPROVED_RESOURCE_IDS"
+    )
+    azure_runner_request_timeout_seconds: float = Field(
+        default=30.0,
+        alias="AZURE_RUNNER_REQUEST_TIMEOUT_SECONDS",
+        gt=0,
+        le=120,
+    )
+    azure_artifact_max_bytes: int = Field(
+        default=104_857_600,
+        alias="AZURE_ARTIFACT_MAX_BYTES",
+        ge=1,
+        le=5_368_709_120,
+    )
     cors_origins: str = Field(
-        default="http://localhost:5173,http://127.0.0.1:5173",
+        default="http://localhost:5175,http://127.0.0.1:5175",
         alias="CORS_ORIGINS",
     )
+
+    # Browser authentication remains disabled until provider configuration and
+    # API authorization are deliberately rolled out.
+    auth_enabled: bool = Field(default=False, alias="AUTH_ENABLED")
+    oidc_provider_name: str = Field(default="oidc", alias="OIDC_PROVIDER_NAME")
+    oidc_issuer_url: str | None = Field(default=None, alias="OIDC_ISSUER_URL")
+    oidc_client_id: str | None = Field(default=None, alias="OIDC_CLIENT_ID")
+    oidc_client_secret: str | None = Field(default=None, alias="OIDC_CLIENT_SECRET")
+    oidc_redirect_uri: str | None = Field(default=None, alias="OIDC_REDIRECT_URI")
+    oidc_audience: str | None = Field(default=None, alias="OIDC_AUDIENCE")
+    oidc_scopes: str = Field(default="openid profile email", alias="OIDC_SCOPES")
+    oidc_allow_insecure_localhost: bool = Field(
+        default=False, alias="OIDC_ALLOW_INSECURE_LOCALHOST"
+    )
+    auth_post_login_redirect: str = Field(
+        default="http://localhost:5175/devops/dashboard",
+        alias="AUTH_POST_LOGIN_REDIRECT",
+    )
+    auth_post_logout_redirect: str = Field(
+        default="http://localhost:5175/sign-in",
+        alias="AUTH_POST_LOGOUT_REDIRECT",
+    )
+    auth_cookie_secure: bool = Field(default=True, alias="AUTH_COOKIE_SECURE")
 
 
 settings = Settings()

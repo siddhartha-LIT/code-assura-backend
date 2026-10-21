@@ -6,10 +6,12 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -20,6 +22,36 @@ from app.models.repository import RepositoryModel
 
 class PipelineRunModel(Base):
     __tablename__ = "pipeline_runs"
+    __table_args__ = (
+        UniqueConstraint(
+            "pipeline_id", "id", name="uq_pipeline_runs_pipeline_id_id"
+        ),
+        UniqueConstraint(
+            "pipeline_id",
+            "id",
+            "config_version_id",
+            "repository_id",
+            "source_commit",
+            "status",
+            name="uq_pipeline_runs_release_evidence",
+        ),
+        ForeignKeyConstraint(
+            ["pipeline_id", "config_version_id"],
+            ["pipeline_config_versions.pipeline_id", "pipeline_config_versions.id"],
+            name="fk_pipeline_runs_pipeline_config",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["pipeline_id", "repository_id"],
+            [
+                "scm.repositories.pipeline_id_text",
+                "scm.repositories.id",
+            ],
+            name="fk_pipeline_runs_pipeline_repository",
+            ondelete="RESTRICT",
+            use_alter=True,
+        ).ddl_if(dialect="postgresql"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     pipeline_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("pipelines.id"), nullable=False

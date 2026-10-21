@@ -1,10 +1,21 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, status
 
+from app.auth.dependencies import (
+    get_authenticated_principal,
+    get_authorized_pipeline_execute,
+    get_authorized_pipeline_run_read,
+    get_authorized_run,
+    get_authorized_run_execution,
+    get_authorized_run_logs,
+)
+from app.auth.models import AuthenticatedPrincipal
 from app.core.container import ApplicationContainer
 from app.core.dependencies import get_container
+from app.domain.pipelines.models import Pipeline
+from app.domain.runs.models import PipelineRun
 from app.schemas.common import PageResponse
 from app.schemas.mappers import (
     pipeline_run_detail,
@@ -32,6 +43,15 @@ from app.services.execution.security import (
 
 router = APIRouter(tags=["pipeline-runs"])
 Container = Annotated[ApplicationContainer, Depends(get_container)]
+AuthorizedPipelineExecute = Annotated[
+    Pipeline, Depends(get_authorized_pipeline_execute)
+]
+AuthorizedPipelineRunRead = Annotated[
+    Pipeline, Depends(get_authorized_pipeline_run_read)
+]
+AuthorizedRun = Annotated[PipelineRun, Depends(get_authorized_run)]
+AuthorizedRunLogs = Annotated[PipelineRun, Depends(get_authorized_run_logs)]
+AuthorizedRunExecution = Annotated[PipelineRun, Depends(get_authorized_run_execution)]
 
 
 @router.post(
@@ -40,17 +60,16 @@ Container = Annotated[ApplicationContainer, Depends(get_container)]
     status_code=status.HTTP_201_CREATED,
 )
 def create_local_pipeline_run(
-    pipeline_id: UUID,
+    pipeline: AuthorizedPipelineExecute,
     payload: LocalPipelineRunCreateRequest,
-    background_tasks: BackgroundTasks,
     container: Container,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_authenticated_principal)],
 ) -> PipelineRunDetailResponse:
     run = container.local_pipeline_runs.prepare(
-        pipeline_id, payload.repository_id, payload.branch
+        pipeline.id, payload.repository_id, payload.branch
     )
-    claimed = container.pipeline_execution.claim(run.id)
-    background_tasks.add_task(container.pipeline_execution.execute_claimed, claimed)
-    return pipeline_run_detail(claimed)
+    container.execution_queue.enqueue(principal.organization_id, run.id)
+    return pipeline_run_detail(run)
 
 
 @router.post(
@@ -59,12 +78,12 @@ def create_local_pipeline_run(
     status_code=status.HTTP_201_CREATED,
 )
 def create_pipeline_run(
-    pipeline_id: UUID,
+    pipeline: AuthorizedPipelineExecute,
     payload: PipelineRunCreateRequest,
     container: Container,
 ) -> PipelineRunDetailResponse:
     run = container.pipeline_runs.create(
-        pipeline_id=pipeline_id,
+        pipeline_id=pipeline.id,
         config_version_id=payload.config_version_id,
         source_commit=payload.source_commit,
         source_branch=payload.source_branch,
@@ -80,12 +99,12 @@ def create_pipeline_run(
     response_model=PageResponse[PipelineRunSummaryResponse],
 )
 def list_pipeline_runs(
-    pipeline_id: UUID,
+    pipeline: AuthorizedPipelineRunRead,
     container: Container,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> PageResponse[PipelineRunSummaryResponse]:
-    items, total = container.pipeline_runs.list(pipeline_id, offset, limit)
+    items, total = container.pipeline_runs.list(pipeline.id, offset, limit)
     return PageResponse(
         items=[pipeline_run_summary(item) for item in items],
         offset=offset,
@@ -95,20 +114,25 @@ def list_pipeline_runs(
 
 
 @router.get("/runs/{run_id}", response_model=PipelineRunDetailResponse)
-def get_pipeline_run(run_id: UUID, container: Container) -> PipelineRunDetailResponse:
-    return pipeline_run_detail(container.pipeline_runs.get(run_id))
+def get_pipeline_run(run: AuthorizedRun) -> PipelineRunDetailResponse:
+    return pipeline_run_detail(run)
 
 
 @router.get("/runs/{run_id}/logs", response_model=RunLogPageResponse)
 def get_pipeline_run_logs(
-    run_id: UUID,
+    run: AuthorizedRunLogs,
     container: Container,
     after_sequence: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=1_000)] = 250,
+    stage_run_id: UUID | None = None,
     step_run_id: UUID | None = None,
 ) -> RunLogPageResponse:
     entries, has_more = container.pipeline_runs.logs(
-        run_id, after_sequence, limit, step_run_id
+        run.id,
+        after_sequence,
+        limit,
+        step_run_id=step_run_id,
+        stage_run_id=stage_run_id,
     )
     redactor = SecretRedactor()
     records = []
@@ -137,16 +161,17 @@ def get_pipeline_run_logs(
 
 
 @router.post("/runs/{run_id}/execute", response_model=PipelineRunDetailResponse)
-async def execute_pipeline_run(
-    run_id: UUID, container: Container
+def execute_pipeline_run(
+    run: AuthorizedRunExecution,
+    container: Container,
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_authenticated_principal)],
 ) -> PipelineRunDetailResponse:
-    # Task 3 owns command execution; config publication only prepares the
-    # immutable definition consumed here.
-    if container.pipeline_execution is None:
+    if container.execution_queue is None:
         from app.core.exceptions import OperationNotReadyError
 
-        raise OperationNotReadyError("pipeline execution service is not configured")
-    return pipeline_run_detail(await container.pipeline_execution.execute(run_id))
+        raise OperationNotReadyError("durable execution queue is not configured")
+    container.execution_queue.enqueue(principal.organization_id, run.id)
+    return pipeline_run_detail(run)
 
 
 @router.get(
@@ -154,12 +179,10 @@ async def execute_pipeline_run(
     response_model=PageResponse[StageRunSummaryResponse],
 )
 def list_stage_runs(
-    run_id: UUID,
-    container: Container,
+    run: AuthorizedRun,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> PageResponse[StageRunSummaryResponse]:
-    run = container.pipeline_runs.get(run_id)
     stages = sorted(
         run.stages,
         key=lambda item: run.resolved_definition.stage(item.stage_definition_id).order,
@@ -179,9 +202,8 @@ def list_stage_runs(
     response_model=StageRunDetailResponse,
 )
 def get_stage_run(
-    run_id: UUID, stage_definition_id: str, container: Container
+    run: AuthorizedRun, stage_definition_id: str
 ) -> StageRunDetailResponse:
-    run = container.pipeline_runs.get(run_id)
     stage = next(
         (
             item
@@ -202,12 +224,10 @@ def get_stage_run(
     response_model=StepRunResponse,
 )
 def get_step_run(
-    run_id: UUID,
+    run: AuthorizedRun,
     stage_definition_id: str,
     step_definition_id: str,
-    container: Container,
 ) -> StepRunResponse:
-    run = container.pipeline_runs.get(run_id)
     stage = next(
         (
             item

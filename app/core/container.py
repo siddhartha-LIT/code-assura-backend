@@ -16,6 +16,13 @@ from app.crud.memory import (
     InMemoryRepositoryStore,
     InMemoryResolvedDefinitionRepository,
 )
+from app.crud.memory_azure import (
+    InMemoryAzureConnectionStore,
+    InMemoryAzureRunnerBindingStore,
+)
+from app.crud.memory_deployment import InMemoryDeploymentStore
+from app.crud.memory_execution import InMemoryExecutionQueueStore
+from app.crud.memory_release import InMemoryReleaseStore
 from app.services import (
     PipelineComponentService,
     PipelineConfigService,
@@ -24,6 +31,9 @@ from app.services import (
     ProjectService,
 )
 from app.services.artifact_service import RunArtifactService
+from app.services.azure_connection_service import AzureConnectionService
+from app.services.azure_runner_binding_service import AzureRunnerBindingService
+from app.services.deployment_service import DeploymentConfigurationService
 from app.services.execution import LocalCommandExecutor, LocalRunWorkspace
 from app.services.execution.actions import (
     ActionRegistry,
@@ -37,8 +47,11 @@ from app.services.execution.engine import (
     PipelineExecutionService,
 )
 from app.services.execution.locks import LocalDeploymentTargetLock
+from app.services.execution_queue_service import ExecutionQueueService
+from app.services.integrations.azure_provider import AzureRestDiscovery
 from app.services.integrations.git_providers import HttpGitProviderValidator
 from app.services.local_pipeline_service import LocalPipelineRunService
+from app.services.release_service import ReleaseService
 from app.services.repository_service import (
     PipelineDirectory,
     RepositoryIntegrationService,
@@ -64,6 +77,11 @@ class ApplicationContainer:
     local_pipeline_runs: LocalPipelineRunService | None = None
     github_webhooks: GitHubWebhookService | None = None
     run_artifacts: RunArtifactService | None = None
+    azure_connections: AzureConnectionService | None = None
+    azure_runner_bindings: AzureRunnerBindingService | None = None
+    deployments: DeploymentConfigurationService | None = None
+    execution_queue: ExecutionQueueService | None = None
+    releases: ReleaseService | None = None
     # Resources (HTTP clients) closed on application shutdown.
     resources: tuple[Any, ...] = field(default_factory=tuple)
 
@@ -82,6 +100,11 @@ def _build(
     credentials,
     repositories,
     triggers,
+    azure_connection_store,
+    azure_runner_binding_store,
+    deployment_store,
+    execution_queue_store,
+    release_store,
     deployment_locks=None,
 ) -> ApplicationContainer:
     provider_client = httpx.Client(
@@ -94,6 +117,23 @@ def _build(
         CredentialCipher(settings.credential_encryption_key),
         HttpGitProviderValidator(provider_client),
     )
+    azure_provider = AzureRestDiscovery(
+        provider_client,
+        management_endpoint=settings.azure_management_endpoint,
+        allow_local_cli=settings.azure_allow_local_cli_auth,
+        federated_token_file=settings.azure_federated_token_file,
+    )
+    azure_connections = AzureConnectionService(
+        azure_connection_store,
+        azure_provider,
+    )
+    azure_runner_bindings = AzureRunnerBindingService(
+        azure_runner_binding_store,
+        azure_connections,
+        azure_provider,
+        execution_enabled=settings.azure_runner_execution_enabled,
+    )
+    deployments = DeploymentConfigurationService(deployment_store, azure_connections)
     project_service = ProjectService(projects)
     pipeline_service = PipelineService(pipelines, projects)
     config_service = PipelineConfigService(
@@ -112,7 +152,8 @@ def _build(
         ),
     )
     actions.register(
-        "registry.publish@1", RegistryPublishAction(settings.acr_login_server)
+        "registry.publish@1",
+        RegistryPublishAction(settings.acr_login_server, settings.acr_repository),
     )
     actions.register(
         "azure.container-app.deploy@1",
@@ -151,6 +192,22 @@ def _build(
         config_service,
         run_service,
     )
+    execution_queue = ExecutionQueueService(
+        execution_queue_store,
+        lease_seconds=settings.execution_job_lease_seconds,
+        per_tenant_limit=settings.execution_tenant_concurrency,
+        max_attempts=settings.execution_job_max_attempts,
+        retry_delay_seconds=settings.execution_job_retry_delay_seconds,
+    )
+    releases = ReleaseService(
+        release_store,
+        run_service,
+        pipeline_service,
+        project_service,
+        repository_integrations,
+        RunArtifactService(runs, settings.pipeline_workspace_root),
+        deployments,
+    )
     return ApplicationContainer(
         projects=project_service,
         pipelines=pipeline_service,
@@ -174,6 +231,11 @@ def _build(
             local_runs,
         ),
         run_artifacts=RunArtifactService(runs, settings.pipeline_workspace_root),
+        azure_connections=azure_connections,
+        azure_runner_bindings=azure_runner_bindings,
+        deployments=deployments,
+        execution_queue=execution_queue,
+        releases=releases,
         resources=(provider_client,),
     )
 
@@ -190,18 +252,30 @@ def build_development_container() -> ApplicationContainer:
         InMemoryCredentialStore(),
         InMemoryRepositoryStore(),
         InMemoryPipelineTriggerRepository(),
+        InMemoryAzureConnectionStore(),
+        InMemoryAzureRunnerBindingStore(),
+        InMemoryDeploymentStore(),
+        InMemoryExecutionQueueStore(),
+        InMemoryReleaseStore(),
     )
 
 
 def build_production_container() -> ApplicationContainer:
     """PostgreSQL-backed stores."""
+    from app.crud.crud_azure import (
+        SqlAzureConnectionStore,
+        SqlAzureRunnerBindingStore,
+    )
     from app.crud.crud_component import SqlPipelineComponentRepository
+    from app.crud.crud_deployment import SqlDeploymentStore
+    from app.crud.crud_execution import SqlExecutionQueueStore
     from app.crud.crud_pipeline import (
         SqlPipelineConfigRepository,
         SqlPipelineRepository,
         SqlResolvedDefinitionRepository,
     )
     from app.crud.crud_project import SqlProjectRepository
+    from app.crud.crud_release import SqlReleaseStore
     from app.crud.crud_repository import SqlCredentialStore, SqlRepositoryStore
     from app.crud.crud_run import SqlPipelineRunRepository
     from app.crud.crud_trigger import SqlPipelineTriggerRepository
@@ -223,5 +297,10 @@ def build_production_container() -> ApplicationContainer:
         SqlCredentialStore(SessionLocal),
         SqlRepositoryStore(SessionLocal),
         SqlPipelineTriggerRepository(SessionLocal),
+        SqlAzureConnectionStore(SessionLocal),
+        SqlAzureRunnerBindingStore(SessionLocal),
+        SqlDeploymentStore(SessionLocal),
+        SqlExecutionQueueStore(SessionFactory),
+        SqlReleaseStore(SessionFactory),
         PostgresDeploymentTargetLock(engine),
     )

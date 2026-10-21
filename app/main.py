@@ -1,6 +1,8 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -22,6 +24,8 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
         else:
             container = build_development_container()
 
+    auth_http_client: httpx.AsyncClient | None = None
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
@@ -32,6 +36,8 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
                 require_compatible_schema(engine)
             yield
         finally:
+            if auth_http_client is not None:
+                await auth_http_client.aclose()
             container.close()
 
     application = FastAPI(title="DevSecOps Backend", version="0.1.0", lifespan=lifespan)
@@ -48,8 +54,83 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
     )
     application.state.container = container
     application.state.uses_database = uses_database
+    application.state.auth_sessions = None
+    application.state.auth_cookie_name = (
+        "__Host-orvion_session" if settings.auth_cookie_secure else "orvion_session"
+    )
     register_exception_handlers(application)
     application.include_router(api_router)
+
+    from app.auth.routes import create_auth_status_router
+
+    application.include_router(
+        create_auth_status_router(
+            enabled=settings.auth_enabled,
+            provider_name=settings.oidc_provider_name,
+        )
+    )
+    if settings.auth_enabled:
+        if not uses_database:
+            raise RuntimeError("Enabled authentication requires PostgreSQL persistence")
+        from app.auth.config import OidcProviderConfig
+        from app.auth.flow import OidcAuthorizationFlow
+        from app.auth.oidc import HttpOidcClient
+        from app.auth.routes import create_auth_router
+        from app.auth.sessions import SessionCookieSettings
+        from app.auth.stores import (
+            InMemoryAuthorizationRequestStore,
+            SqlIdentityResolver,
+            SqlSessionStore,
+        )
+        from app.db.session import SessionFactory
+
+        auth_config = OidcProviderConfig(
+            enabled=True,
+            provider_name=settings.oidc_provider_name,
+            issuer_url=settings.oidc_issuer_url,
+            client_id=settings.oidc_client_id,
+            client_secret=settings.oidc_client_secret,
+            redirect_uri=settings.oidc_redirect_uri,
+            audience=settings.oidc_audience,
+            scopes=tuple(settings.oidc_scopes.split()),
+            allow_insecure_localhost=settings.oidc_allow_insecure_localhost,
+        )
+        auth_config.validate()
+        redirect_host = urlparse(settings.oidc_redirect_uri or "").hostname
+        if not settings.auth_cookie_secure and (
+            not settings.oidc_allow_insecure_localhost
+            or redirect_host not in {"localhost", "127.0.0.1"}
+        ):
+            raise RuntimeError(
+                "Insecure auth cookies are allowed only for explicit localhost OIDC"
+            )
+        auth_http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(settings.upstream_timeout_seconds),
+        )
+        auth_session_store = SqlSessionStore(SessionFactory)
+        application.state.auth_sessions = auth_session_store
+        auth_flow = OidcAuthorizationFlow(
+            config=auth_config,
+            client=HttpOidcClient(auth_config, auth_http_client),
+            requests=InMemoryAuthorizationRequestStore(),
+            sessions=auth_session_store,
+            identities=SqlIdentityResolver(SessionFactory),
+        )
+        application.include_router(
+            create_auth_router(
+                auth_flow,
+                post_login_redirect=settings.auth_post_login_redirect,
+                post_logout_redirect=settings.auth_post_logout_redirect,
+                cookies=SessionCookieSettings(
+                    name=(
+                        "__Host-orvion_session"
+                        if settings.auth_cookie_secure
+                        else "orvion_session"
+                    ),
+                    secure=settings.auth_cookie_secure,
+                ),
+            )
+        )
 
     if uses_database:
         from uuid import uuid4

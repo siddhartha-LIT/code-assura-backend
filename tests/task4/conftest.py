@@ -1,9 +1,13 @@
 import sys
 from dataclasses import dataclass
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth.dependencies import get_authenticated_principal
+from app.auth.models import ActorType, AuthenticatedPrincipal
+from app.auth.permissions import Role
 from app.core.container import ApplicationContainer
 from app.crud.memory import (
     InMemoryPipelineComponentRepository,
@@ -144,6 +148,16 @@ def task4_harness(tmp_path) -> Task4Harness:
             ),
         ),
     )
-    client = TestClient(create_app(container))
+    principal = AuthenticatedPrincipal(
+        subject="task4-owner",
+        issuer="https://tests.orvion.invalid",
+        actor_type=ActorType.USER,
+        user_id=UUID("00000000-0000-0000-0000-000000000102"),
+        organization_id=UUID("00000000-0000-0000-0000-000000000202"),
+        roles=frozenset({Role.ORGANIZATION_OWNER.value}),
+    )
+    app = create_app(container)
+    app.dependency_overrides[get_authenticated_principal] = lambda: principal
+    client = TestClient(app)
     yield Task4Harness(client, container)
     client.close()

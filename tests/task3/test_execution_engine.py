@@ -58,6 +58,32 @@ def test_success_uses_arbitrary_names_and_captures_runtime_results(
             assert step.duration_seconds is not None
 
 
+def test_executor_skip_marks_step_and_stage_skipped_without_failing_run(
+    tmp_path,
+) -> None:
+    class SkippingExecutor:
+        async def execute(self, command, workspace, on_output=None):
+            now = datetime.now(UTC)
+            return CommandExecutionResult(
+                "Azure deployment is not configured for this pipeline.\n",
+                "",
+                0,
+                now,
+                now,
+                skipped=True,
+            )
+
+    run = make_run(
+        (StageDefinition("deploy", "Deploy", 0, (command_step("deploy"),)),)
+    )
+
+    result = run_engine(run, SkippingExecutor(), tmp_path)
+
+    assert result.stage("deploy").steps[0].status is ExecutionStatus.SKIPPED
+    assert result.stage("deploy").status is ExecutionStatus.SKIPPED
+    assert result.status is ExecutionStatus.PASSED
+
+
 def test_execution_checkpoints_expose_running_and_terminal_states(
     two_stage_run, tmp_path
 ) -> None:

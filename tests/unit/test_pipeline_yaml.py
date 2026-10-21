@@ -14,6 +14,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.auth.dependencies import get_authenticated_principal
+from app.auth.models import ActorType, AuthenticatedPrincipal
+from app.auth.permissions import Role
 from app.core.container import ApplicationContainer
 from app.core.exceptions import UnsupportedOperationError
 from app.crud.crud_pipeline import (
@@ -24,6 +27,7 @@ from app.crud.crud_pipeline import (
     _resolved_to_json,
 )
 from app.crud.memory import InMemoryPipelineRunRepository
+from app.crud.memory_execution import InMemoryExecutionQueueStore
 from app.db.base import Base
 from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.components import (
@@ -53,6 +57,7 @@ from app.services.execution.actions import ActionRegistry, SecretRedactor
 from app.services.execution.docker import DockerContainerExecutor
 from app.services.execution.engine import PipelineExecutionEngine
 from app.services.execution.workspace import LocalRunWorkspace
+from app.services.execution_queue_service import ExecutionQueueService
 from app.services.local_pipeline_service import LocalPipelineRunService
 from app.services.pipeline_config_service import PipelineConfigService
 from app.services.pipeline_run_service import PipelineRunService
@@ -311,6 +316,7 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
         "DEV",
     ]
     package = next(group for group in definition.groups if group.group_id == "package")
+    dev = next(group for group in definition.groups if group.group_id == "dev")
     assert [stage.stage_id for stage in package.stages] == [
         "build_docker_image",
         "trivy_image_vulnerability_scan",
@@ -321,6 +327,8 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
     build = package.stages[0].steps[0].operation
     scan = package.stages[1].steps[0].operation
     publish = package.stages[3].steps[0].operation
+    digest = package.stages[4].steps[0].operation
+    deploy = dev.stages[1].steps[0].operation
     assert isinstance(build, BuiltInActionReference)
     assert build.reference == "container.build@1"
     assert build.input_values() == {
@@ -333,6 +341,12 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
     assert "${outputs.image_reference}" in scan.argv
     assert isinstance(publish, BuiltInActionReference)
     assert publish.reference == "registry.publish@1"
+    assert isinstance(digest, BuiltInActionReference)
+    assert digest.reference == "registry.publish@1"
+    assert digest.input_values() == {"operation": "digest"}
+    assert isinstance(deploy, BuiltInActionReference)
+    assert deploy.reference == "azure.container-app.deploy@1"
+    assert deploy.input_values() == {"operation": "deploy"}
     non_blocking = {
         step.step_id
         for group in definition.groups
@@ -342,6 +356,7 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
     }
     assert non_blocking == {
         "ruff_check",
+        "ruff_report",
         "ruff_format_check",
         "mypy",
         "pytest_coverage",
@@ -351,13 +366,6 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
         "pip_audit",
         "trivy_repository",
         "trivy_built_image",
-        "publish_image",
-        "record_image_digest",
-        "precheck_dev_deployment",
-        "deploy_immutable_image",
-        "verify_revision",
-        "validate_deployment_status",
-        "application_health_check",
     }
     steps = {
         step.step_id: step
@@ -829,9 +837,25 @@ def test_db_backed_local_run_ignores_stale_resolved_definition_context() -> None
     container = ApplicationContainer(
         local_pipeline_runs=local_runs,
         pipeline_execution=execution,
+        execution_queue=ExecutionQueueService(InMemoryExecutionQueueStore()),
     )
 
-    with TestClient(create_app(container)) as client:
+    from app.auth.dependencies import get_authorized_pipeline_execute
+
+    app = create_app(container)
+    app.dependency_overrides[get_authorized_pipeline_execute] = lambda: pipeline
+    organization_id = uuid4()
+    app.dependency_overrides[get_authenticated_principal] = lambda: (
+        AuthenticatedPrincipal(
+            subject="pipeline-yaml-test",
+            issuer="https://tests.orvion.invalid",
+            actor_type=ActorType.USER,
+            user_id=uuid4(),
+            organization_id=organization_id,
+            roles=frozenset({Role.DEVOPS_ENGINEER.value}),
+        )
+    )
+    with TestClient(app) as client:
         response = client.post(
             f"/api/v1/pipelines/{pipeline.id}/local-runs",
             json={"repository_id": str(repository_id), "branch": "main"},
@@ -840,8 +864,9 @@ def test_db_backed_local_run_ignores_stale_resolved_definition_context() -> None
     assert response.status_code == 201, response.text
     run = run_store.get(UUID(response.json()["id"]))
     assert run is not None
-    execute_claimed.assert_awaited_once()
-    assert execute_claimed.await_args.args[0].id == run.id
+    execute_claimed.assert_not_awaited()
+    queued = container.execution_queue.get_for_run(organization_id, run.id)
+    assert queued.run_id == run.id
     assert run.config_version.version == 2
     assert run.config_version.id != stale.id
     assert run.config_version.content_hash != legacy_hash

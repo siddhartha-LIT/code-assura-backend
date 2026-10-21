@@ -99,9 +99,7 @@ class GitHubWebhookService:
             commit = None
             pull_request_number = payload.get("number")
         actor = str((payload.get("sender") or {}).get("login") or "github")
-        external_repository_id = str(
-            (payload.get("repository") or {}).get("id") or ""
-        )
+        external_repository_id = str((payload.get("repository") or {}).get("id") or "")
         triggers, _ = self._triggers.list_by_pipeline(pipeline_id, 0, 100)
         candidates = [
             item
@@ -111,8 +109,7 @@ class GitHubWebhookService:
             and item.branch == branch
             and item.encrypted_secret_token is not None
             and item.content_type == content_type.split(";", 1)[0].strip()
-            and (repository := self._repositories.get(item.repository_id))
-            is not None
+            and (repository := self._repositories.get(item.repository_id)) is not None
             and repository.external_id == external_repository_id
         ]
         if len(candidates) != 1:
@@ -142,8 +139,8 @@ class GitHubWebhookService:
             int(pull_request_number) if pull_request_number is not None else None,
         )
 
-    async def execute(self, accepted: AcceptedWebhook, execution) -> None:
-        run = self._local_runs.prepare_at_commit(
+    def prepare(self, accepted: AcceptedWebhook):
+        return self._local_runs.prepare_at_commit(
             accepted.trigger.pipeline_id,
             accepted.trigger.repository_id,
             accepted.branch,
@@ -153,4 +150,3 @@ class GitHubWebhookService:
             commit=accepted.commit,
             pull_request_number=accepted.pull_request_number,
         )
-        await execution.execute(run.id)

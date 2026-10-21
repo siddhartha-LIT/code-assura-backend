@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from app.auth.dependencies import get_authorized_run_artifacts
 from app.core.container import ApplicationContainer
 from app.crud.memory import InMemoryPipelineRunRepository
 from app.domain.runs.status import ExecutionStatus
@@ -14,7 +15,9 @@ def _client(tmp_path, run):
     runs.add(run)
     service = RunArtifactService(runs, tmp_path)
     container = ApplicationContainer(run_artifacts=service)
-    return TestClient(create_app(container)), service
+    app = create_app(container)
+    app.dependency_overrides[get_authorized_run_artifacts] = lambda: run
+    return TestClient(app), service
 
 
 def test_pip_audit_report_is_viewable_and_downloadable(tmp_path, run_factory) -> None:

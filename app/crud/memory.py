@@ -59,6 +59,37 @@ class InMemoryProjectRepository:
                 for item in self._items.values()
             )
 
+    def get_for_organization(
+        self, project_id: EntityId, organization_id: UUID
+    ) -> Project | None:
+        with self._lock:
+            project = self._items.get(project_id)
+            if project is None or project.organization_id != organization_id:
+                return None
+            return project
+
+    def list_for_organization(
+        self, organization_id: UUID, offset: int, limit: int
+    ) -> tuple[tuple[Project, ...], int]:
+        with self._lock:
+            items = [
+                item
+                for item in self._items.values()
+                if item.organization_id == organization_id
+            ]
+            return _page(items, offset, limit)
+
+    def exists_name_for_organization(
+        self, organization_id: UUID, name: str
+    ) -> bool:
+        normalized = name.strip().casefold()
+        with self._lock:
+            return any(
+                item.organization_id == organization_id
+                and item.name.strip().casefold() == normalized
+                for item in self._items.values()
+            )
+
     def update_status(self, project_id: EntityId, status: ProjectStatus) -> None:
         with self._lock:
             project = self._items.get(project_id)
@@ -393,6 +424,7 @@ class InMemoryPipelineRunRepository:
         after_sequence: int,
         limit: int,
         step_run_id: EntityId | None = None,
+        stage_run_id: EntityId | None = None,
     ) -> tuple[tuple[StepLogEntry, ...], bool]:
         with self._lock:
             run = self._items.get(run_id)
@@ -402,12 +434,23 @@ class InMemoryPipelineRunRepository:
                 step.id == step_run_id for stage in run.stages for step in stage.steps
             ):
                 raise EntityNotFoundError("step run", step_run_id)
+            stage_step_ids: set[EntityId] | None = None
+            if stage_run_id is not None:
+                stage = next(
+                    (item for item in run.stages if item.id == stage_run_id), None
+                )
+                if stage is None:
+                    raise EntityNotFoundError("stage run", stage_run_id)
+                stage_step_ids = {step.id for step in stage.steps}
+                if step_run_id is not None and step_run_id not in stage_step_ids:
+                    raise EntityNotFoundError("step run", step_run_id)
             entries = sorted(
                 (
                     entry
                     for entry in self._log_entries_by_id.values()
                     if entry.pipeline_run_id == run_id
                     and entry.run_sequence > after_sequence
+                    and (stage_step_ids is None or entry.step_run_id in stage_step_ids)
                     and (step_run_id is None or entry.step_run_id == step_run_id)
                 ),
                 key=lambda entry: entry.run_sequence,

@@ -15,6 +15,7 @@ class CommandExecutionResult:
     stderr_streamed: bool = False
     stdout_truncated: bool = False
     stderr_truncated: bool = False
+    skipped: bool = False
 
     @property
     def succeeded(self) -> bool:

@@ -13,6 +13,7 @@ from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.definitions import BuiltInActionReference
 from app.domain.pipelines.paths import validate_dockerfile_directory
 from app.domain.runs.models import PipelineRun
+from app.domain.runs.status import ExecutionStatus
 from app.services.execution.results import CommandExecutionResult
 from app.services.execution.security import SecretRedactor
 from app.services.execution.stream_capture import BoundedStreamCapture
@@ -346,11 +347,25 @@ class ContainerBuildAction:
         return await _command(command, outputs=outputs, on_output=on_output)
 
 
+def _azure_not_configured(started_at: datetime) -> CommandExecutionResult:
+    return CommandExecutionResult(
+        stdout="Azure deployment is not configured for this pipeline.\n",
+        stderr="",
+        exit_code=0,
+        started_at=started_at,
+        finished_at=datetime.now(UTC),
+        skipped=True,
+    )
+
+
 class RegistryPublishAction:
     """Publishes the previously built image and records its immutable digest."""
 
-    def __init__(self, acr_login_server: str | None) -> None:
+    def __init__(
+        self, acr_login_server: str | None, acr_repository: str | None = None
+    ) -> None:
         self._server = (acr_login_server or "").rstrip("/")
+        self._repository = (acr_repository or "").strip("/")
 
     async def execute(
         self,
@@ -360,15 +375,31 @@ class RegistryPublishAction:
         on_output: Callable[[str, str], None] | None = None,
     ) -> CommandExecutionResult:
         started_at = datetime.now(UTC)
+        if not self._server or not self._repository:
+            return _azure_not_configured(started_at)
+        operation = str(action.input_values().get("operation", "publish"))
+        if operation == "digest":
+            digest = run.output_values().get("image_digest")
+            if not digest:
+                return SourceCheckoutAction._failure(
+                    started_at, "published image digest is missing"
+                )
+            return CommandExecutionResult(
+                stdout=f"Immutable image: {digest}\n",
+                stderr="",
+                exit_code=0,
+                started_at=started_at,
+                finished_at=datetime.now(UTC),
+            )
         image_reference = run.output_values().get("image_reference")
         if not image_reference:
             return SourceCheckoutAction._failure(
                 started_at, "built image reference is missing"
             )
-        if not self._server or not image_reference.startswith(f"{self._server}/"):
+        if not image_reference.startswith(f"{self._server}/{self._repository}:"):
             return SourceCheckoutAction._failure(
                 started_at,
-                "ACR_LOGIN_SERVER and ACR_REPOSITORY must be configured",
+                "built image reference does not match the configured ACR repository",
             )
         registry_name = self._server.split(".", 1)[0]
         login = await _command(
@@ -453,9 +484,13 @@ class AzureContainerAppDeployAction:
         operation = str(action.input_values().get("operation", "deploy"))
         digest = run.output_values().get("image_digest")
         if not self._group or not self._app:
-            return SourceCheckoutAction._failure(
-                started_at, "DEV Azure Container App configuration is incomplete"
-            )
+            return _azure_not_configured(started_at)
+        if any(
+            stage.stage_definition_id == "push_image_acr"
+            and stage.status is ExecutionStatus.SKIPPED
+            for stage in run.stages
+        ):
+            return _azure_not_configured(started_at)
         if not digest:
             return SourceCheckoutAction._failure(
                 started_at, "immutable published image digest is missing"

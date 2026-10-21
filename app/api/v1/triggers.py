@@ -1,9 +1,15 @@
 from typing import Annotated
-from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
+from app.auth.dependencies import (
+    get_authorized_pipeline,
+    load_authorized_pipeline,
+    require_pipeline_write,
+)
+from app.auth.models import AuthenticatedPrincipal
 from app.core.dependencies import Container
+from app.domain.pipelines.models import Pipeline
 from app.domain.pipelines.triggers import (
     PipelineTrigger,
     WebhookContentType,
@@ -17,6 +23,10 @@ from app.schemas.ci_pipeline import (
 )
 
 router = APIRouter(prefix="/ci-pipeline/triggers", tags=["ci-pipeline triggers"])
+PipelineWriter = Annotated[
+    AuthenticatedPrincipal, Depends(require_pipeline_write)
+]
+AuthorizedPipeline = Annotated[Pipeline, Depends(get_authorized_pipeline)]
 
 
 def _response(trigger: PipelineTrigger) -> PipelineTriggerResponse:
@@ -54,7 +64,9 @@ def trigger_options(provider: GitProvider | None = None) -> dict[str, list[str]]
 def create_trigger(
     payload: PipelineTriggerCreateRequest,
     container: Container,
+    principal: PipelineWriter,
 ) -> PipelineTriggerCreateResponse:
+    load_authorized_pipeline(payload.pipeline_id, principal, container)
     trigger, webhook_url_validated = container.pipeline_triggers.create(
         pipeline_id=payload.pipeline_id,
         repository_id=payload.repository_id,
@@ -79,10 +91,10 @@ def create_trigger(
 
 @router.get("/{pipeline_id}", response_model=list[PipelineTriggerResponse])
 def list_triggers(
-    pipeline_id: UUID,
+    pipeline: AuthorizedPipeline,
     container: Container,
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> list[PipelineTriggerResponse]:
-    items, _ = container.pipeline_triggers.list(pipeline_id, offset, limit)
+    items, _ = container.pipeline_triggers.list(pipeline.id, offset, limit)
     return [_response(item) for item in items]

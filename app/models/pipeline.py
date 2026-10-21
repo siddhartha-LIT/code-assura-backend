@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -8,6 +8,9 @@ from app.db.base import Base
 
 class PipelineModel(Base):
     __tablename__ = "pipelines"
+    __table_args__ = (
+        UniqueConstraint("project_id", "id", name="uq_pipelines_project_id_id"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     project_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("projects.id"), nullable=False
@@ -26,6 +29,11 @@ class PipelineModel(Base):
 
 class PipelineConfigVersionModel(Base):
     __tablename__ = "pipeline_config_versions"
+    __table_args__ = (
+        UniqueConstraint(
+            "pipeline_id", "id", name="uq_pipeline_configs_pipeline_id_id"
+        ),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     pipeline_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("pipelines.id"), nullable=False

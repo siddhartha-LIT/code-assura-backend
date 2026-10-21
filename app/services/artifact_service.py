@@ -18,6 +18,8 @@ class _ReportDefinition:
 
 
 _REPORTS = (
+    _ReportDefinition("ruff_report", ".sdlc/ruff.json", "application/json"),
+    _ReportDefinition("mypy", ".sdlc/mypy.json", "application/json"),
     _ReportDefinition("pytest_coverage", ".sdlc/junit.xml", "application/xml"),
     _ReportDefinition("pytest_coverage", ".sdlc/coverage.xml", "application/xml"),
     _ReportDefinition("gitleaks", ".sdlc/gitleaks.json", "application/json"),

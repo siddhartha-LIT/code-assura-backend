@@ -1,4 +1,7 @@
 import asyncio
+import os
+import signal
+import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,11 +28,18 @@ class LocalProcessExecutor:
         started_at = datetime.now(UTC)
         try:
             working_directory = self._working_directory(command, workspace)
+            process_options = (
+                {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                if os.name == "nt"
+                else {"start_new_session": True}
+            )
             process = await asyncio.create_subprocess_exec(
                 *command.argv,
                 cwd=working_directory,
+                env=_safe_process_environment(),
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                **process_options,
             )
         except DomainValidationError:
             raise
@@ -67,10 +77,14 @@ class LocalProcessExecutor:
                 await process.wait()
             else:
                 await asyncio.wait_for(process.wait(), command.timeout_seconds)
-        except TimeoutError:
+        except (TimeoutError, asyncio.CancelledError) as exc:
             timed_out = True
-            process.kill()
-            await process.wait()
+            await _terminate_process_tree(process)
+            if isinstance(exc, asyncio.CancelledError):
+                for reader in readers:
+                    reader.cancel()
+                await asyncio.gather(*readers, return_exceptions=True)
+                raise
             timeout_message = (
                 f"command timed out after {command.timeout_seconds} seconds"
             ).encode()
@@ -106,3 +120,54 @@ class LocalProcessExecutor:
                 "controlled command working_directory escapes the run workspace"
             )
         return candidate
+
+
+def _safe_process_environment() -> dict[str, str]:
+    """Never pass platform/database/cloud secrets to repository commands."""
+    allowed = {
+        "PATH",
+        "PATHEXT",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "HOME",
+        "USERPROFILE",
+        "LANG",
+        "LC_ALL",
+    }
+    return {
+        name: value for name, value in os.environ.items() if name.upper() in allowed
+    }
+
+
+async def _terminate_process_tree(
+    process: asyncio.subprocess.Process, grace_seconds: float = 5.0
+) -> None:
+    """Cooperatively terminate, then force-kill, the isolated process group."""
+    if process.returncode is not None:
+        return
+    if os.name == "nt":
+        process.terminate()
+    else:
+        os.killpg(process.pid, signal.SIGTERM)
+    try:
+        await asyncio.wait_for(process.wait(), timeout=grace_seconds)
+        return
+    except TimeoutError:
+        pass
+    if os.name == "nt":
+        killer = await asyncio.create_subprocess_exec(
+            "taskkill",
+            "/PID",
+            str(process.pid),
+            "/T",
+            "/F",
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await killer.wait()
+    else:
+        os.killpg(process.pid, signal.SIGKILL)
+    await process.wait()

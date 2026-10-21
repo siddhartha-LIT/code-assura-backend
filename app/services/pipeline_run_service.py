@@ -118,8 +118,15 @@ class PipelineRunService:
         after_sequence: int,
         limit: int,
         step_run_id: EntityId | None = None,
+        stage_run_id: EntityId | None = None,
     ) -> tuple[tuple[StepLogEntry, ...], bool]:
-        return self._runs.list_log_entries(run_id, after_sequence, limit, step_run_id)
+        return self._runs.list_log_entries(
+            run_id,
+            after_sequence,
+            limit,
+            step_run_id=step_run_id,
+            stage_run_id=stage_run_id,
+        )
 
     def stage(self, run_id: EntityId, stage_definition_id: str) -> StageRun:
         run = self.get(run_id)

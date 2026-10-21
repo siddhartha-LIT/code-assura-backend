@@ -2,11 +2,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth.dependencies import get_authenticated_principal
+from app.auth.models import ActorType, AuthenticatedPrincipal
+from app.auth.permissions import Role
 from app.core.container import ApplicationContainer
 from app.crud.memory import (
     InMemoryPipelineComponentRepository,
@@ -16,6 +19,7 @@ from app.crud.memory import (
     InMemoryProjectRepository,
     InMemoryResolvedDefinitionRepository,
 )
+from app.crud.memory_execution import InMemoryExecutionQueueStore
 from app.domain.pipelines.definitions import (
     ControlledCommand,
     ResolvedPipelineDefinition,
@@ -42,7 +46,10 @@ from app.services.execution.engine import (
     PipelineExecutionEngine,
     PipelineExecutionService,
 )
+from app.services.execution_queue_service import ExecutionQueueService
 from app.services.resolvers import StandardTemplateResolver
+
+TEST_ORGANIZATION_ID = UUID("00000000-0000-0000-0000-000000000401")
 
 
 def command_step(
@@ -171,9 +178,12 @@ class ExecutionApiHarness:
     client: TestClient
     container: ApplicationContainer
     executor: RecordingExecutor
+    execution_queue: ExecutionQueueService
 
     def seed(self, stages: tuple[StageDefinition, ...], suffix: str = "api"):
-        project = self.container.projects.create(f"Task 3 {suffix}")
+        project = self.container.projects.create_for_organization(
+            TEST_ORGANIZATION_ID, f"Task 3 {suffix}"
+        )
         pipeline = self.container.pipelines.create(
             project.id, f"Task 3 Pipeline {suffix}"
         )
@@ -223,6 +233,7 @@ def execution_api_harness(tmp_path) -> ExecutionApiHarness:
     definitions = InMemoryResolvedDefinitionRepository()
     runs = InMemoryPipelineRunRepository()
     executor = RecordingExecutor()
+    execution_queue = ExecutionQueueService(InMemoryExecutionQueueStore())
     container = ApplicationContainer(
         projects=ProjectService(projects),
         pipelines=PipelineService(pipelines, projects),
@@ -235,7 +246,19 @@ def execution_api_harness(tmp_path) -> ExecutionApiHarness:
             runs,
             PipelineExecutionEngine(executor, LocalRunWorkspace(tmp_path)),
         ),
+        execution_queue=execution_queue,
     )
-    client = TestClient(create_app(container))
-    yield ExecutionApiHarness(client, container, executor)
+    app = create_app(container)
+    app.dependency_overrides[get_authenticated_principal] = lambda: (
+        AuthenticatedPrincipal(
+            subject="task3-devops",
+            issuer="https://tests.orvion.invalid",
+            actor_type=ActorType.USER,
+            user_id=UUID("00000000-0000-0000-0000-000000000402"),
+            organization_id=TEST_ORGANIZATION_ID,
+            roles=frozenset({Role.DEVOPS_ENGINEER.value}),
+        )
+    )
+    client = TestClient(app)
+    yield ExecutionApiHarness(client, container, executor, execution_queue)
     client.close()

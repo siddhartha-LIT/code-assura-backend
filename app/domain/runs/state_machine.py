@@ -27,6 +27,7 @@ ALLOWED_TRANSITIONS: dict[ExecutionStatus, frozenset[ExecutionStatus]] = {
         {
             ExecutionStatus.PASSED,
             ExecutionStatus.FAILED,
+            ExecutionStatus.SKIPPED,
             ExecutionStatus.CANCELLED,
         }
     ),

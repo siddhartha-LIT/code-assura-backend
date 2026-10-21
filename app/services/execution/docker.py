@@ -1,5 +1,4 @@
 import asyncio
-import os
 import re
 import uuid
 from collections.abc import Callable
@@ -9,7 +8,10 @@ from pathlib import Path, PurePosixPath
 from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.definitions import ContainerCommand, ControlledCommand
 from app.services.execution.environment import resolve_environment
-from app.services.execution.local_process import LocalProcessExecutor
+from app.services.execution.local_process import (
+    LocalProcessExecutor,
+    _safe_process_environment,
+)
 from app.services.execution.results import CommandExecutionResult
 from app.services.execution.security import SecretRedactor
 from app.services.execution.stream_capture import BoundedStreamCapture
@@ -34,6 +36,17 @@ class DockerContainerExecutor:
         execution_id: str | None = None,
     ) -> CommandExecutionResult:
         started_at = datetime.now(UTC)
+        if command.mount_docker_socket:
+            return CommandExecutionResult(
+                stdout="",
+                stderr=(
+                    "execution blocked: Docker socket access is not an authorized "
+                    "runner capability\n"
+                ),
+                exit_code=None,
+                started_at=started_at,
+                finished_at=datetime.now(UTC),
+            )
         step_identity = re.sub(r"[^a-zA-Z0-9_.-]+", "-", execution_id or "step")
         container_name = (
             f"sdlc-{workspace.name[:16]}-{step_identity[:20]}-{uuid.uuid4().hex[:8]}"
@@ -106,7 +119,7 @@ class DockerContainerExecutor:
         try:
             process = await asyncio.create_subprocess_exec(
                 *argv,
-                env={**os.environ, **environment},
+                env={**_safe_process_environment(), **environment},
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -153,10 +166,15 @@ class DockerContainerExecutor:
                 await process.wait()
             else:
                 await asyncio.wait_for(process.wait(), command.timeout_seconds)
-        except TimeoutError:
+        except (TimeoutError, asyncio.CancelledError) as exc:
             timed_out = True
             await self._remove(container_name)
             await process.wait()
+            if isinstance(exc, asyncio.CancelledError):
+                for reader in readers:
+                    reader.cancel()
+                await asyncio.gather(*readers, return_exceptions=True)
+                raise
             message = (
                 f"container timed out after {command.timeout_seconds} seconds"
             ).encode()

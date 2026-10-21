@@ -5,21 +5,30 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from app.auth.dependencies import get_authenticated_principal
+from app.auth.models import ActorType, AuthenticatedPrincipal
+from app.auth.permissions import Role
 from app.core.container import ApplicationContainer
 from app.core.security import CredentialCipher
 from app.crud.memory import (
     InMemoryCredentialStore,
+    InMemoryPipelineRepository,
     InMemoryPipelineTriggerRepository,
+    InMemoryProjectRepository,
     InMemoryRepositoryStore,
-    StaticPipelineDirectory,
 )
 from app.domain.repositories.models import GitProvider, Repository
 from app.main import create_app
+from app.services import PipelineService, ProjectService
 from app.services.ports import ValidatedRepository
-from app.services.repository_service import RepositoryIntegrationService
+from app.services.repository_service import (
+    PipelineDirectory,
+    RepositoryIntegrationService,
+)
 from app.services.trigger_service import PipelineTriggerService
 
 TEST_KEY = "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="
+TEST_ORGANIZATION_ID = UUID("00000000-0000-0000-0000-000000000301")
 
 
 @dataclass
@@ -57,7 +66,8 @@ class FakeGitProvider:
 @dataclass
 class Harness:
     client: TestClient
-    pipelines: StaticPipelineDirectory
+    projects: ProjectService
+    pipelines: PipelineService
     credentials: InMemoryCredentialStore
     provider: FakeGitProvider
     repositories: InMemoryRepositoryStore
@@ -65,9 +75,12 @@ class Harness:
     cipher: CredentialCipher
 
     def new_pipeline(self) -> UUID:
-        pipeline_id = uuid4()
-        self.pipelines.pipeline_ids.add(pipeline_id)
-        return pipeline_id
+        project = self.projects.create_for_organization(
+            TEST_ORGANIZATION_ID, f"Repository project {uuid4()}"
+        )
+        return self.pipelines.create(
+            project.id, f"Repository pipeline {uuid4()}"
+        ).id
 
     def create_credential(self, pipeline_id: UUID, **overrides) -> dict:
         payload = {
@@ -88,30 +101,54 @@ class Harness:
 
 @pytest.fixture
 def harness() -> Iterator[Harness]:
-    pipelines = StaticPipelineDirectory()
+    project_store = InMemoryProjectRepository()
+    pipeline_store = InMemoryPipelineRepository()
+    projects = ProjectService(project_store)
+    pipelines = PipelineService(pipeline_store, project_store)
+    pipeline_directory = PipelineDirectory(pipeline_store)
     credentials = InMemoryCredentialStore()
     repositories = InMemoryRepositoryStore()
     triggers = InMemoryPipelineTriggerRepository()
     provider = FakeGitProvider()
     cipher = CredentialCipher(TEST_KEY)
     repository_integrations = RepositoryIntegrationService(
-        pipelines,
+        pipeline_directory,
         credentials,
         repositories,
         cipher,
         provider,
     )
     container = ApplicationContainer(
+        projects=projects,
+        pipelines=pipelines,
         repository_integrations=repository_integrations,
         pipeline_triggers=PipelineTriggerService(
-            pipelines,
+            pipeline_directory,
             repositories,
             triggers,
             repository_integrations,
             cipher,
         ),
     )
-    with TestClient(create_app(container)) as client:
+    app = create_app(container)
+    app.dependency_overrides[get_authenticated_principal] = lambda: (
+        AuthenticatedPrincipal(
+            subject="repository-owner",
+            issuer="https://tests.orvion.invalid",
+            actor_type=ActorType.USER,
+            user_id=UUID("00000000-0000-0000-0000-000000000302"),
+            organization_id=TEST_ORGANIZATION_ID,
+            roles=frozenset({Role.ORGANIZATION_OWNER.value}),
+        )
+    )
+    with TestClient(app) as client:
         yield Harness(
-            client, pipelines, credentials, provider, repositories, triggers, cipher
+            client,
+            projects,
+            pipelines,
+            credentials,
+            provider,
+            repositories,
+            triggers,
+            cipher,
         )

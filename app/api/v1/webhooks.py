@@ -3,7 +3,6 @@ from uuid import UUID
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     Header,
     HTTPException,
@@ -22,7 +21,6 @@ Container = Annotated[ApplicationContainer, Depends(get_container)]
 async def github_webhook(
     pipeline_id: UUID,
     request: Request,
-    background_tasks: BackgroundTasks,
     container: Container,
     x_github_event: Annotated[str, Header(alias="X-GitHub-Event")],
     x_github_delivery: Annotated[str, Header(alias="X-GitHub-Delivery")],
@@ -43,7 +41,12 @@ async def github_webhook(
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     if accepted is None:
         return {"status": "duplicate", "delivery_id": x_github_delivery}
-    background_tasks.add_task(
-        container.github_webhooks.execute, accepted, container.pipeline_execution
-    )
+    run = container.github_webhooks.prepare(accepted)
+    pipeline = container.pipelines.get(run.pipeline_id)
+    project = container.projects.get(pipeline.project_id)
+    if project.organization_id is None:
+        raise HTTPException(
+            status_code=409, detail="Pipeline project has no organization ownership"
+        )
+    container.execution_queue.enqueue(project.organization_id, run.id)
     return {"status": "accepted", "delivery_id": x_github_delivery}

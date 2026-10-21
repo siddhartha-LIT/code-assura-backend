@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     Boolean,
+    Computed,
     DateTime,
     Enum,
     ForeignKey,
@@ -59,10 +60,20 @@ class RepositoryModel(ScmBase):
             name="uq_repositories_pipeline_provider_external",
         ),
         Index("ix_repositories_pipeline_created", "pipeline_id", "created_at"),
+        UniqueConstraint(
+            "pipeline_id_text", "id", name="uq_repositories_pipeline_text_id"
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     pipeline_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    # Compatibility key for the legacy UUID SCM identifier versus the OLTP
+    # varchar UUID identifier. PostgreSQL computes it; callers never supply it.
+    pipeline_id_text: Mapped[str] = mapped_column(
+        String(36),
+        Computed("CAST(pipeline_id AS VARCHAR(36))", persisted=True),
+        nullable=False,
+    )
     provider: Mapped[GitProvider] = mapped_column(git_provider_enum, nullable=False)
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)

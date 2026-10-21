@@ -70,7 +70,9 @@ def test_run_creation_only_records_pending_execution_and_invokes_no_executor(
 
 
 def test_run_requires_published_configuration_and_uses_auto_resolution(harness) -> None:
-    project = harness.container.projects.create("Unconfigured")
+    project = harness.container.projects.create_for_organization(
+        harness.principal.organization_id, "Unconfigured"
+    )
     pipeline = harness.container.pipelines.create(project.id, "No config")
     no_config = harness.client.post(f"/api/v1/pipelines/{pipeline.id}/runs", json={})
     assert no_config.status_code == 409

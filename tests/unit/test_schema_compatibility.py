@@ -19,7 +19,7 @@ def _engine_with_revisions(*revisions: str) -> Mock:
 
 
 def test_expected_schema_revision_is_the_alembic_head() -> None:
-    assert schema.expected_schema_revisions() == ("f4c9a1e27b63",)
+    assert schema.expected_schema_revisions() == ("c5a91e7d4f20",)
 
 
 def test_schema_compatibility_accepts_only_the_expected_revision(

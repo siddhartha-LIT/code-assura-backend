@@ -1,7 +1,6 @@
 """Alembic environment: one migration history for the whole backend.
 
-Tables live in two Postgres schemas, `oltp` (projects, pipelines, runs) and
-`scm` (git credentials, repositories). The version table stays in `oltp`.
+Tables live in owned Postgres schemas. The version table stays in `oltp`.
 """
 
 from logging.config import fileConfig
@@ -9,9 +8,9 @@ from logging.config import fileConfig
 from sqlalchemy import engine_from_config, pool, text
 
 from alembic import context
-from app.core.config import SCM_SCHEMA
+from app.core.config import IDENTITY_SCHEMA, INTEGRATIONS_SCHEMA, SCM_SCHEMA
 from app.db.session import DATABASE_URL
-from app.models import Base, ScmBase
+from app.models import Base, IntegrationsBase, ScmBase
 
 config = context.config
 config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
@@ -19,9 +18,18 @@ config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = [Base.metadata, ScmBase.metadata]
+target_metadata = [Base.metadata, ScmBase.metadata, IntegrationsBase.metadata]
 VERSION_SCHEMA = Base.metadata.schema
-OWNED_SCHEMAS = {s for s in (VERSION_SCHEMA, SCM_SCHEMA) if s}
+OWNED_SCHEMAS = {
+    schema
+    for schema in (
+        VERSION_SCHEMA,
+        SCM_SCHEMA,
+        IDENTITY_SCHEMA,
+        INTEGRATIONS_SCHEMA,
+    )
+    if schema
+}
 MIGRATION_LOCK_ID = 6_413_322_941_370_871
 
 

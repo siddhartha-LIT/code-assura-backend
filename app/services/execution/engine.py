@@ -36,6 +36,7 @@ from app.domain.runs.status import (
     ExecutionStatus,
 )
 from app.services.execution.actions import ActionRegistry
+from app.services.execution.diagnostic_reports import write_diagnostic_report
 from app.services.execution.log_buffer import BufferedStepLogWriter
 from app.services.execution.results import (
     CommandExecutionResult as CommandExecutionResult,
@@ -435,6 +436,7 @@ class PipelineExecutionEngine:
             stdout=redactor.redact(result.stdout),
             stderr=redactor.redact(result.stderr),
         )
+        write_diagnostic_report(definition.step_id, result, workspace)
         if isinstance(definition.operation, ContainerCommand):
             result = apply_security_policy(definition.step_id, result, workspace)
         log_buffer.flush_redaction()
@@ -496,7 +498,9 @@ class PipelineExecutionEngine:
         run = run.replace_stage(stage.replace_step(step))
         if result.outputs:
             run = run.with_outputs(result.outputs)
-        if result.succeeded:
+        if result.skipped:
+            run = record_step_skipped(run, stage_definition_id, definition.step_id)
+        elif result.succeeded:
             run = record_step_passed(run, stage_definition_id, definition.step_id)
         else:
             run = record_step_failed(

@@ -141,6 +141,12 @@ groups:
             image: "python:${config.runtime_version}-slim"
             run: [.sdlc/venv/bin/ruff, check, ., --exclude, "${config.scanner_exclude_csv}"]
             continue_on_error: true
+          - name: ruff_report
+            display_name: Ruff Findings Report
+            image: "python:${config.runtime_version}-slim"
+            run: [.sdlc/venv/bin/ruff, check, ., --exclude, "${config.scanner_exclude_csv}", --output-format, json, --output-file, .sdlc/ruff.json, --exit-zero]
+            depends_on: [ruff_check]
+            continue_on_error: true
           - name: ruff_format_check
             display_name: Ruff Format Check
             image: "python:${config.runtime_version}-slim"
@@ -152,7 +158,7 @@ groups:
           - name: mypy
             display_name: Mypy
             image: "python:${config.runtime_version}-slim"
-            run: [.sdlc/venv/bin/mypy, ., --exclude, "${config.scanner_exclude_regex}"]
+            run: [.sdlc/venv/bin/mypy, ., --exclude, "${config.scanner_exclude_regex}", --show-column-numbers, --show-error-codes]
             continue_on_error: true
       - name: unit_tests_coverage
         display_name: Unit Tests & Coverage
@@ -161,8 +167,6 @@ groups:
             display_name: Pytest with JUnit and Coverage
             image: "python:${config.runtime_version}-slim"
             run: [.sdlc/venv/bin/pytest, --junitxml=.sdlc/junit.xml, --cov=., --cov-report=xml:.sdlc/coverage.xml, "--cov-fail-under=${config.coverage_threshold}"]
-            environment:
-              DATABASE_URL: "${workspace_env.DATABASE_URL}"
             timeout_seconds: 900
             continue_on_error: true
 
@@ -253,15 +257,15 @@ groups:
           - name: publish_image
             display_name: Publish Image
             uses: registry.publish@1
-            continue_on_error: true
+            continue_on_error: false
       - name: capture_immutable_image_digest
         display_name: Capture Immutable Image Digest
         steps:
           - name: record_image_digest
             display_name: Record Immutable Digest
-            image: busybox:1.37
-            run: [printf, "Immutable image: %s\n", "${outputs.image_digest}"]
-            continue_on_error: true
+            uses: registry.publish@1
+            with: {operation: digest}
+            continue_on_error: false
 
   - name: dev
     display_name: DEV
@@ -274,15 +278,15 @@ groups:
             display_name: Validate DEV Deployment
             uses: azure.container-app.deploy@1
             with: {operation: precheck}
-            continue_on_error: true
+            continue_on_error: false
       - name: deploy_application
         display_name: Deploy Application
         steps:
           - name: deploy_immutable_image
             display_name: Deploy Immutable ACR Image
             uses: azure.container-app.deploy@1
-            with: {operation: deploy, image: "${outputs.image_digest}"}
-            continue_on_error: true
+            with: {operation: deploy}
+            continue_on_error: false
       - name: revision_verification
         display_name: Revision Verification
         steps:
@@ -290,7 +294,7 @@ groups:
             display_name: Verify New ACA Revision
             uses: azure.container-app.deploy@1
             with: {operation: revision}
-            continue_on_error: true
+            continue_on_error: false
       - name: deployment_status_validation
         display_name: Deployment Status Validation
         steps:
@@ -298,7 +302,7 @@ groups:
             display_name: Validate Running Revision
             uses: azure.container-app.deploy@1
             with: {operation: status}
-            continue_on_error: true
+            continue_on_error: false
       - name: health_check
         display_name: Health Check
         steps:
@@ -306,4 +310,4 @@ groups:
             display_name: Application Health Endpoint
             uses: azure.container-app.deploy@1
             with: {operation: health}
-            continue_on_error: true
+            continue_on_error: false

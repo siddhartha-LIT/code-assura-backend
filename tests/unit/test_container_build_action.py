@@ -9,6 +9,7 @@ from app.services.execution import actions
 from app.services.execution.actions import (
     AzureContainerAppDeployAction,
     ContainerBuildAction,
+    RegistryPublishAction,
 )
 from app.services.execution.docker import DockerContainerExecutor
 
@@ -168,3 +169,56 @@ def test_deployment_verifies_the_revision_created_by_that_run(
     assert "--revision" in commands[1]
     assert commands[1][commands[1].index("--revision") + 1] == "orders--run-specific"
     assert "list" not in commands[1]
+
+
+def test_missing_azure_configuration_returns_skipped(tmp_path, run_factory) -> None:
+    run = run_factory()
+    deploy = AzureContainerAppDeployAction(None, None, None)
+    publish = RegistryPublishAction(None, None)
+
+    deploy_result = asyncio.run(
+        deploy.execute(
+            BuiltInActionReference(
+                "azure.container-app.deploy", "1", (("operation", "precheck"),)
+            ),
+            run,
+            tmp_path,
+        )
+    )
+    publish_result = asyncio.run(
+        publish.execute(
+            BuiltInActionReference("registry.publish", "1"), run, tmp_path
+        )
+    )
+
+    assert deploy_result.skipped is True
+    assert publish_result.skipped is True
+    assert deploy_result.exit_code == publish_result.exit_code == 0
+    assert "not configured" in deploy_result.stdout
+
+
+def test_configured_azure_operational_failure_is_not_skipped(
+    tmp_path, run_factory, monkeypatch
+) -> None:
+    async def failed_command(argv, *, outputs=(), on_output=None):
+        started = actions.datetime.now(actions.UTC)
+        return actions.CommandExecutionResult("", "az failed", 8, started, started)
+
+    monkeypatch.setattr(actions, "_command", failed_command)
+    handler = AzureContainerAppDeployAction("dev-rg", "orders", None)
+    run = run_factory().with_outputs(
+        (("image_digest", "registry/orders@sha256:abc"),)
+    )
+
+    result = asyncio.run(
+        handler.execute(
+            BuiltInActionReference(
+                "azure.container-app.deploy", "1", (("operation", "deploy"),)
+            ),
+            run,
+            tmp_path,
+        )
+    )
+
+    assert result.skipped is False
+    assert result.exit_code == 8
