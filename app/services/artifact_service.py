@@ -26,6 +26,7 @@ _REPORTS = (
     _ReportDefinition("semgrep", ".sdlc/semgrep.json", "application/json"),
     _ReportDefinition("bandit", ".sdlc/bandit.json", "application/json"),
     _ReportDefinition("pip_audit", ".sdlc/pip-audit.json", "application/json"),
+    _ReportDefinition("npm_audit", ".sdlc/npm-audit.json", "application/json"),
     _ReportDefinition(
         "trivy_repository", ".sdlc/trivy-repository.json", "application/json"
     ),

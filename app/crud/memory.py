@@ -142,6 +142,25 @@ class InMemoryPipelineComponentRepository:
         with self._lock:
             self._items[component.id] = component
 
+    def save_current(self, component: PipelineComponent) -> PipelineComponent:
+        with self._lock:
+            current = max(
+                (
+                    item
+                    for item in self._items.values()
+                    if item.pipeline_id == component.pipeline_id
+                ),
+                key=lambda item: (item.created_at, str(item.id)),
+                default=None,
+            )
+            saved = (
+                replace(component, id=current.id, created_at=current.created_at)
+                if current
+                else component
+            )
+            self._items[saved.id] = saved
+            return saved
+
     def options(self) -> dict[str, object]:
         languages_by_component = {
             component.value: [language.value for language in languages]
@@ -343,6 +362,11 @@ class InMemoryPipelineRunRepository:
             self._items[run.id] = run
 
     def replace(self, run: PipelineRun) -> None:
+        with self._lock:
+            self._items[run.id] = run
+
+    def normalize_release_eligible_status(self, run: PipelineRun) -> None:
+        """Allow the validated FAILED-to-PASSED release handoff normalization."""
         with self._lock:
             self._items[run.id] = run
 

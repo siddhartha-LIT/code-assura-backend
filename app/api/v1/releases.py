@@ -167,4 +167,5 @@ def cancel_execution_job(
     principal: Annotated[AuthenticatedPrincipal, Depends(require_pipeline_execute)],
 ) -> ExecutionJobResponse:
     job = container.execution_queue.cancel(principal.organization_id, job_id)
+    container.pipeline_runs.cancel(job.run_id)
     return ExecutionJobResponse.model_validate(job, from_attributes=True)

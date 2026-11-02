@@ -32,11 +32,7 @@ async def get_authenticated_principal(request: Request) -> AuthenticatedPrincipa
         )
     session = await store.get_by_token_digest(digest_session_token(session_token))
     now = datetime.now(UTC)
-    if (
-        session is None
-        or session.revoked_at is not None
-        or session.expires_at <= now
-    ):
+    if session is None or session.revoked_at is not None or session.expires_at <= now:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
@@ -49,13 +45,12 @@ async def get_authenticated_principal(request: Request) -> AuthenticatedPrincipa
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF validation failed",
         )
+    request.state.authenticated_principal = session.principal
     return session.principal
 
 
 async def require_active_membership(
-    principal: Annotated[
-        AuthenticatedPrincipal, Depends(get_authenticated_principal)
-    ],
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_authenticated_principal)],
 ) -> AuthenticatedPrincipal:
     if (
         principal.actor_type is not ActorType.USER
@@ -101,31 +96,34 @@ require_log_read = require_permission(Permission.LOG_READ)
 require_artifact_read = require_permission(Permission.ARTIFACT_READ)
 require_cloud_read = require_permission(Permission.CLOUD_READ)
 require_cloud_manage = require_permission(Permission.CLOUD_MANAGE)
+require_security_manage = require_permission(Permission.SECURITY_MANAGE)
 
 
 def get_authorized_project(
     project_id: UUID,
-    principal: Annotated[
-        AuthenticatedPrincipal, Depends(require_project_read)
-    ],
+    request: Request,
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_project_read)],
     container: Annotated[ApplicationContainer, Depends(get_container)],
 ) -> Project:
     """Return 404 for absent, foreign-tenant, and legacy unowned projects."""
-    return container.projects.get_for_organization(
+    project = container.projects.get_for_organization(
         project_id, principal.organization_id
     )
+    request.state.authorized_project_id = project.id
+    return project
 
 
 def get_authorized_project_write(
     project_id: UUID,
-    principal: Annotated[
-        AuthenticatedPrincipal, Depends(require_project_write)
-    ],
+    request: Request,
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_project_write)],
     container: Annotated[ApplicationContainer, Depends(get_container)],
 ) -> Project:
-    return container.projects.get_for_organization(
+    project = container.projects.get_for_organization(
         project_id, principal.organization_id
     )
+    request.state.authorized_project_id = project.id
+    return project
 
 
 def load_authorized_pipeline(
@@ -143,9 +141,7 @@ def load_authorized_pipeline(
 
 def get_authorized_pipeline(
     pipeline_id: UUID,
-    principal: Annotated[
-        AuthenticatedPrincipal, Depends(require_pipeline_read)
-    ],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_pipeline_read)],
     container: Annotated[ApplicationContainer, Depends(get_container)],
 ) -> Pipeline:
     return load_authorized_pipeline(pipeline_id, principal, container)
@@ -153,9 +149,7 @@ def get_authorized_pipeline(
 
 def get_authorized_pipeline_write(
     pipeline_id: UUID,
-    principal: Annotated[
-        AuthenticatedPrincipal, Depends(require_pipeline_write)
-    ],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_pipeline_write)],
     container: Annotated[ApplicationContainer, Depends(get_container)],
 ) -> Pipeline:
     return load_authorized_pipeline(pipeline_id, principal, container)
@@ -163,9 +157,7 @@ def get_authorized_pipeline_write(
 
 def get_authorized_pipeline_execute(
     pipeline_id: UUID,
-    principal: Annotated[
-        AuthenticatedPrincipal, Depends(require_pipeline_execute)
-    ],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_pipeline_execute)],
     container: Annotated[ApplicationContainer, Depends(get_container)],
 ) -> Pipeline:
     return load_authorized_pipeline(pipeline_id, principal, container)
@@ -181,9 +173,7 @@ def get_authorized_pipeline_run_read(
 
 def get_authorized_config_version(
     config_version_id: UUID,
-    principal: Annotated[
-        AuthenticatedPrincipal, Depends(require_pipeline_read)
-    ],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_pipeline_read)],
     container: Annotated[ApplicationContainer, Depends(get_container)],
 ) -> PipelineConfigVersion:
     config = container.pipeline_configs.get(config_version_id)
@@ -219,9 +209,7 @@ def get_authorized_run_logs(
 
 def get_authorized_run_execution(
     run_id: UUID,
-    principal: Annotated[
-        AuthenticatedPrincipal, Depends(require_pipeline_execute)
-    ],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_pipeline_execute)],
     container: Annotated[ApplicationContainer, Depends(get_container)],
 ) -> PipelineRun:
     return load_authorized_run(run_id, principal, container)
@@ -229,9 +217,7 @@ def get_authorized_run_execution(
 
 def get_authorized_run_artifacts(
     run_id: UUID,
-    principal: Annotated[
-        AuthenticatedPrincipal, Depends(require_artifact_read)
-    ],
+    principal: Annotated[AuthenticatedPrincipal, Depends(require_artifact_read)],
     container: Annotated[ApplicationContainer, Depends(get_container)],
 ) -> PipelineRun:
     return load_authorized_run(run_id, principal, container)

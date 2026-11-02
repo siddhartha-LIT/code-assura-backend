@@ -8,7 +8,11 @@ from app.models.component import (
     SupportedLanguageVersionModel,
 )
 from app.models.deployment import CDConfigurationModel, DeploymentTargetModel
-from app.models.execution import ExecutionEventModel, ExecutionJobModel
+from app.models.execution import (
+    ExecutionEventModel,
+    ExecutionJobModel,
+    RunnerRegistrationModel,
+)
 from app.models.identity import (
     AuditEventModel,
     AuthSessionModel,
@@ -17,12 +21,24 @@ from app.models.identity import (
     ServicePrincipalModel,
     UserModel,
 )
+from app.models.performance import (
+    PerformanceConfigurationModel,
+    PerformanceExecutionModel,
+)
 from app.models.pipeline import (
     PipelineConfigVersionModel,
     PipelineModel,
     ResolvedDefinitionModel,
 )
 from app.models.project import ProjectModel
+from app.models.project_delivery import (
+    ComponentRegistryBindingModel,
+    DeploymentApprovalModel,
+    ProjectCDConfigurationModel,
+    ProjectDeploymentModel,
+    ProjectReleaseBundleModel,
+    QAEvidenceModel,
+)
 from app.models.release import ReleaseArtifactModel, ReleaseModel
 from app.models.repository import RepositoryCredentialModel, RepositoryModel
 from app.models.run import (
@@ -30,6 +46,14 @@ from app.models.run import (
     StageRunModel,
     StepLogEntryModel,
     StepRunModel,
+)
+from app.models.security import (
+    SecurityFindingAuditEventModel,
+    SecurityFindingModel,
+    SecurityFindingOccurrenceModel,
+    SecurityGateOutcomeModel,
+    SecurityPolicyVersionModel,
+    SecurityScanRunModel,
 )
 from app.models.trigger import GitHubWebhookDeliveryModel, PipelineTriggerModel
 
@@ -39,16 +63,25 @@ __all__ = [
     "AzureConnectionModel",
     "AzureRunnerBindingModel",
     "CDConfigurationModel",
+    "ComponentRegistryBindingModel",
+    "DeploymentApprovalModel",
+    "ProjectCDConfigurationModel",
+    "ProjectDeploymentModel",
+    "ProjectReleaseBundleModel",
+    "QAEvidenceModel",
     "Base",
     "DeploymentTargetModel",
     "ExecutionEventModel",
     "ExecutionJobModel",
+    "RunnerRegistrationModel",
     "GitHubWebhookDeliveryModel",
     "OrganizationMembershipModel",
     "OrganizationModel",
     "IntegrationsBase",
     "PipelineComponentModel",
     "PipelineConfigVersionModel",
+    "PerformanceConfigurationModel",
+    "PerformanceExecutionModel",
     "PipelineModel",
     "PipelineRunModel",
     "PipelineTriggerModel",
@@ -60,6 +93,12 @@ __all__ = [
     "ResolvedDefinitionModel",
     "ScmBase",
     "ServicePrincipalModel",
+    "SecurityFindingModel",
+    "SecurityFindingAuditEventModel",
+    "SecurityFindingOccurrenceModel",
+    "SecurityGateOutcomeModel",
+    "SecurityPolicyVersionModel",
+    "SecurityScanRunModel",
     "StageRunModel",
     "StepLogEntryModel",
     "StepRunModel",

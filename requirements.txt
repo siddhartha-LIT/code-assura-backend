@@ -19,6 +19,14 @@ httpx==0.28.1
 PyYAML==6.0.3
 azure-identity==1.25.2
 
+# Production observability
+prometheus-client==0.26.0
+opentelemetry-api==1.45.1
+opentelemetry-sdk==1.45.1
+opentelemetry-exporter-otlp-proto-http==1.45.1
+opentelemetry-instrumentation-fastapi==0.66b1
+opentelemetry-instrumentation-httpx==0.66b1
+
 # Tooling
 pytest==9.1.1
 ruff

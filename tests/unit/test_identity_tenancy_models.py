@@ -111,7 +111,7 @@ def test_phase2_migration_is_single_additive_head_without_backfill() -> None:
     config = Config(str(root / "alembic.ini"))
     config.set_main_option("script_location", str(root / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["4e72c1a9d5f0"]
+    assert scripts.get_heads() == ["f7c8d9e0a1b2"]
     migration = (
         root / "alembic/versions/2d7f9a4c6b81_identity_tenancy_foundation.py"
     ).read_text()

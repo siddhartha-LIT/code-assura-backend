@@ -4,6 +4,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
+
+from app.domain.common.errors import DomainValidationError
 from app.domain.pipelines.definitions import ContainerCommand
 from app.domain.pipelines.models import PipelineConfigVersion, PipelineDefinitionMode
 from app.domain.runs.status import ExecutionStatus
@@ -40,9 +43,21 @@ def test_runtime_environment_uses_declared_workspace_contract(
     assert "UNUSED" not in resolved
 
 
+def test_platform_credentials_cannot_be_requested_by_workloads(
+    tmp_path, monkeypatch
+) -> None:
+    (tmp_path / ".env.example").write_text("POSTGRES_PASSWORD=\n", encoding="utf-8")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "platform-only")
+    with pytest.raises(DomainValidationError, match="platform credential"):
+        resolve_environment(
+            (("POSTGRES_PASSWORD", "${workspace_env.POSTGRES_PASSWORD}"),), tmp_path
+        )
+
+
 def test_docker_passes_environment_by_name_without_shell_or_secret_argv(
     tmp_path, monkeypatch
 ) -> None:
+    (tmp_path / ".git").mkdir()
     configured = "postgresql://user:test-value@db:5432/app"
     (tmp_path / ".env.example").write_text("DATABASE_URL=\n", encoding="utf-8")
     monkeypatch.setenv("DATABASE_URL", configured)
@@ -77,10 +92,51 @@ def test_docker_passes_environment_by_name_without_shell_or_secret_argv(
     ]
     assert configured not in argv
     assert "sh" not in argv and "bash" not in argv
+    assert argv[argv.index("--cap-drop") + 1] == "ALL"
+    assert argv[argv.index("--security-opt") + 1] == "no-new-privileges:true"
+    assert argv[argv.index("--network") + 1] == "bridge"
+    assert "--cpus" in argv and "--memory" in argv and "--pids-limit" in argv
+    assert "--user" in argv and "--tmpfs" in argv
+    assert "--privileged" not in argv and "--network=host" not in argv
     assert child_environment["DATABASE_URL"] == configured
+    assert child_environment["HOME"] == "/workspace/.sdlc/home"
+    assert child_environment["XDG_CACHE_HOME"] == "/workspace/.sdlc/cache"
+    assert child_environment["TMPDIR"] == "/workspace/.sdlc/tmp"
+    assert (tmp_path / ".sdlc" / "home").is_dir()
+    assert (tmp_path / ".sdlc" / "cache").is_dir()
+    assert (tmp_path / ".sdlc" / "tmp").is_dir()
     assert "test-value" not in result.stdout
     assert "postgresql://user:***@db:5432/app" in result.stdout
     assert result.stderr == "normal progress\n"
+
+
+def test_empty_checkout_workspace_stays_empty_before_container_start(
+    tmp_path, monkeypatch
+) -> None:
+    stdout = AsyncMock()
+    stdout.read.side_effect = [b"", b""]
+    stderr = AsyncMock()
+    stderr.read.side_effect = [b"", b""]
+    process = AsyncMock()
+    process.stdout = stdout
+    process.stderr = stderr
+    process.returncode = 0
+    process.wait = AsyncMock(return_value=0)
+    create = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create)
+
+    result = asyncio.run(
+        DockerContainerExecutor().execute(
+            ContainerCommand("alpine/git:2.47.2", ("--version",)), tmp_path
+        )
+    )
+
+    assert result.succeeded
+    assert list(tmp_path.iterdir()) == []
+    child_environment = create.await_args.kwargs["env"]
+    assert child_environment["HOME"] == "/tmp"
+    assert child_environment["XDG_CACHE_HOME"] == "/tmp/cache"
+    assert child_environment["TMPDIR"] == "/tmp"
 
 
 def test_trivy_cache_mount_is_db_only_and_requires_runner_configuration(
@@ -120,7 +176,92 @@ def test_trivy_cache_mount_is_db_only_and_requires_runner_configuration(
     assert cache_mount.endswith("dst=/root/.cache/trivy/db")
 
 
-def test_pytest_template_requests_only_database_url() -> None:
+def test_pip_cache_is_persistent_and_scoped_to_pipeline(
+    tmp_path, monkeypatch
+) -> None:
+    stdout = AsyncMock()
+    stdout.read.side_effect = [b"", b""]
+    stderr = AsyncMock()
+    stderr.read.side_effect = [b"", b""]
+    process = AsyncMock()
+    process.stdout = stdout
+    process.stderr = stderr
+    process.returncode = 0
+    process.wait = AsyncMock(return_value=0)
+    create = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create)
+    workspace = tmp_path / "run-id"
+    workspace.mkdir()
+    command = ContainerCommand(
+        "python:3.13-slim",
+        ("python", "-m", "pip", "install", "-r", "requirements.txt"),
+    )
+    pipeline_id = str(uuid4())
+
+    result = asyncio.run(
+        DockerContainerExecutor().execute(
+            command, workspace, pip_cache_scope=pipeline_id
+        )
+    )
+
+    assert result.succeeded
+    argv = create.await_args.args
+    cache_mount = next(
+        value for value in argv if ".pip-cache" in value and "type=bind" in value
+    )
+    assert pipeline_id in cache_mount
+    assert cache_mount.endswith("dst=/workspace/.sdlc/cache/pip")
+    child_environment = create.await_args.kwargs["env"]
+    assert child_environment["PIP_CACHE_DIR"] == "/workspace/.sdlc/cache/pip"
+    assert child_environment["PIP_DISABLE_PIP_VERSION_CHECK"] == "1"
+    assert child_environment["PIP_PROGRESS_BAR"] == "off"
+
+
+def test_python_virtual_environment_uses_per_run_linux_volume(
+    tmp_path, monkeypatch
+) -> None:
+    (tmp_path / ".git").mkdir()
+    stdout = AsyncMock()
+    stdout.read.side_effect = [b"", b""]
+    stderr = AsyncMock()
+    stderr.read.side_effect = [b"", b""]
+    process = AsyncMock()
+    process.stdout = stdout
+    process.stderr = stderr
+    process.returncode = 0
+    process.wait = AsyncMock(return_value=0)
+    create = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create)
+    executor = DockerContainerExecutor()
+    executor._prepare_python_venv_volume = AsyncMock(
+        return_value=("orvion-pyvenv-run", None)
+    )
+
+    result = asyncio.run(
+        executor.execute(
+            ContainerCommand(
+                "python:3.11-slim",
+                (
+                    "/workspace/.sdlc/venv/bin/python",
+                    "-m",
+                    "pip",
+                    "install",
+                    "-r",
+                    "requirements.txt",
+                ),
+            ),
+            tmp_path,
+        )
+    )
+
+    assert result.succeeded
+    assert (
+        "type=volume,source=orvion-pyvenv-run,target=/workspace/.sdlc/venv"
+        in create.await_args.args
+    )
+
+
+def test_pytest_template_does_not_receive_platform_database_credentials() -> None:
     source = (
         Path(__file__).resolve().parents[2]
         / "app"
@@ -147,9 +288,7 @@ def test_pytest_template_requests_only_database_url() -> None:
     pytest_command = definition.stage("unit_tests_coverage").steps[0].operation
 
     assert isinstance(pytest_command, ContainerCommand)
-    assert pytest_command.environment == (
-        ("DATABASE_URL", "${workspace_env.DATABASE_URL}"),
-    )
+    assert pytest_command.environment == ()
 
 
 def test_redactor_masks_database_urls_dsns_and_tokens() -> None:

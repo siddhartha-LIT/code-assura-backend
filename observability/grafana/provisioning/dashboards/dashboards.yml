@@ -1,0 +1,13 @@
+apiVersion: 1
+
+providers:
+  - name: Orvion AI
+    orgId: 1
+    folder: Orvion AI
+    type: file
+    disableDeletion: true
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
+

@@ -1,0 +1,85 @@
+logging {
+  level  = "info"
+  format = "json"
+}
+
+discovery.docker "orvion" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+}
+
+discovery.relabel "orvion_logs" {
+  targets = discovery.docker.orvion.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_orvion_logs"]
+    regex         = "enabled"
+    action        = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_orvion_service"]
+    target_label  = "service_name"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_orvion_environment"]
+    target_label  = "environment"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "orvion" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.orvion_logs.output
+  labels        = {platform = "docker"}
+  forward_to    = [loki.process.orvion.receiver]
+  relabel_rules = discovery.relabel.orvion_logs.rules
+}
+
+loki.process "orvion" {
+  stage.docker {}
+
+  stage.json {
+    expressions = {
+      component_id   = "component_id",
+      environment    = "environment",
+      organization_id = "organization_id",
+      pipeline_id    = "pipeline_id",
+      project_id     = "project_id",
+      run_id         = "run_id",
+      severity       = "severity",
+      step_id        = "step_id",
+      stream         = "stream",
+    }
+  }
+
+  stage.labels {
+    values = {
+      component_id    = "",
+      environment     = "",
+      organization_id = "",
+      pipeline_id     = "",
+      project_id      = "",
+      severity        = "",
+    }
+  }
+
+  stage.replace {
+    expression = "(?i)(authorization|password|secret|token|cookie|api[_-]?key)([\\s=:]+)([^\\s,;]+)"
+    replace    = "$1$2[REDACTED]"
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

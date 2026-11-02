@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field, computed_field
+from pydantic import Field, SecretStr, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Local runs read the repository-root .env (app/core/config.py -> 2 levels
@@ -104,6 +104,42 @@ class Settings(BaseSettings):
         alias="EXECUTION_RUNNER_MODE",
         pattern="^(disabled|isolated|legacy_host)$",
     )
+    execution_runner_provider: str = Field(
+        default="DISABLED",
+        alias="EXECUTION_RUNNER_PROVIDER",
+        pattern="^(DISABLED|LOCAL_DOCKER|AZURE)$",
+    )
+    local_docker_worker_token: SecretStr | None = Field(
+        default=None, alias="LOCAL_DOCKER_WORKER_TOKEN"
+    )
+    qaops_hmac_secret: SecretStr | None = Field(default=None, alias="QAOPS_HMAC_SECRET")
+    local_docker_worker_organization_id: str | None = Field(
+        default=None, alias="LOCAL_DOCKER_WORKER_ORGANIZATION_ID"
+    )
+    local_docker_worker_api_url: str = Field(
+        default="http://localhost:8000", alias="LOCAL_DOCKER_WORKER_API_URL"
+    )
+    local_docker_heartbeat_seconds: int = Field(
+        default=15, alias="LOCAL_DOCKER_HEARTBEAT_SECONDS", ge=5, le=60
+    )
+    local_docker_heartbeat_ttl_seconds: int = Field(
+        default=45, alias="LOCAL_DOCKER_HEARTBEAT_TTL_SECONDS", ge=15, le=300
+    )
+    local_docker_cpu_limit: float = Field(
+        default=2.0, alias="LOCAL_DOCKER_CPU_LIMIT", gt=0, le=4
+    )
+    local_docker_memory_limit: str = Field(
+        default="2g", alias="LOCAL_DOCKER_MEMORY_LIMIT", pattern="^[1-9][0-9]*(m|g)$"
+    )
+    local_docker_pids_limit: int = Field(
+        default=256, alias="LOCAL_DOCKER_PIDS_LIMIT", ge=32, le=1024
+    )
+    local_docker_user: str = Field(
+        default="65532:65532", alias="LOCAL_DOCKER_USER", pattern="^[0-9]+:[0-9]+$"
+    )
+    local_docker_source_image: str = Field(
+        default="alpine/git:2.47.2", alias="LOCAL_DOCKER_SOURCE_IMAGE"
+    )
     allow_unsafe_legacy_host_execution: bool = Field(
         default=False, alias="ALLOW_UNSAFE_LEGACY_HOST_EXECUTION"
     )
@@ -121,6 +157,13 @@ class Settings(BaseSettings):
     )
     acr_login_server: str | None = Field(default=None, alias="ACR_LOGIN_SERVER")
     acr_repository: str | None = Field(default=None, alias="ACR_REPOSITORY")
+    acr_subscription_id: str | None = Field(default=None, alias="ACR_SUBSCRIPTION_ID")
+    acr_azure_connection_id: str | None = Field(
+        default=None, alias="ACR_AZURE_CONNECTION_ID"
+    )
+    acr_registry_resource_id: str | None = Field(
+        default=None, alias="ACR_REGISTRY_RESOURCE_ID"
+    )
     azure_resource_group: str | None = Field(default=None, alias="AZURE_RESOURCE_GROUP")
     azure_container_app_name: str | None = Field(
         default=None, alias="AZURE_CONTAINER_APP_NAME"
@@ -128,6 +171,59 @@ class Settings(BaseSettings):
     application_health_url: str | None = Field(
         default=None, alias="APPLICATION_HEALTH_URL"
     )
+    monitoring_local_health_sources: str = Field(
+        default="{}", alias="MONITORING_LOCAL_HEALTH_SOURCES"
+    )
+    monitoring_local_allowed_hosts: str = Field(
+        default="", alias="MONITORING_LOCAL_ALLOWED_HOSTS"
+    )
+    monitoring_local_allow_http: bool = Field(
+        default=False, alias="MONITORING_LOCAL_ALLOW_HTTP"
+    )
+    monitoring_probe_timeout_seconds: float = Field(
+        default=3.0,
+        alias="MONITORING_PROBE_TIMEOUT_SECONDS",
+        ge=0.2,
+        le=10,
+    )
+    monitoring_freshness_seconds: int = Field(
+        default=60, alias="MONITORING_FRESHNESS_SECONDS", ge=5, le=300
+    )
+    monitoring_max_targets_per_query: int = Field(
+        default=100,
+        alias="MONITORING_MAX_TARGETS_PER_QUERY",
+        ge=1,
+        le=500,
+    )
+    observability_enabled: bool = Field(
+        default=False, alias="OBSERVABILITY_ENABLED"
+    )
+    metrics_bearer_token: SecretStr | None = Field(
+        default=None, alias="METRICS_BEARER_TOKEN"
+    )
+    metrics_bearer_token_file: str | None = Field(
+        default=None, alias="METRICS_BEARER_TOKEN_FILE"
+    )
+    worker_metrics_host: str = Field(
+        default="127.0.0.1", alias="WORKER_METRICS_HOST"
+    )
+    worker_metrics_port: int = Field(
+        default=9101, alias="WORKER_METRICS_PORT", ge=1024, le=65535
+    )
+    otel_enabled: bool = Field(default=False, alias="OTEL_ENABLED")
+    otel_exporter_otlp_endpoint: str | None = Field(
+        default=None, alias="OTEL_EXPORTER_OTLP_ENDPOINT"
+    )
+    otel_service_name: str = Field(
+        default="orvion-api", alias="OTEL_SERVICE_NAME"
+    )
+    deployment_environment: str = Field(
+        default="local", alias="DEPLOYMENT_ENVIRONMENT"
+    )
+    structured_logging_enabled: bool = Field(
+        default=True, alias="STRUCTURED_LOGGING_ENABLED"
+    )
+    loki_query_url: str | None = Field(default=None, alias="LOKI_QUERY_URL")
     azure_management_endpoint: str = Field(
         default="https://management.azure.com",
         alias="AZURE_MANAGEMENT_ENDPOINT",
@@ -135,11 +231,61 @@ class Settings(BaseSettings):
     azure_allow_local_cli_auth: bool = Field(
         default=False, alias="AZURE_ALLOW_LOCAL_CLI_AUTH"
     )
+    azure_cli_process_timeout_seconds: int = Field(
+        default=10, ge=2, le=60, alias="AZURE_CLI_PROCESS_TIMEOUT_SECONDS"
+    )
     azure_federated_token_file: str | None = Field(
         default=None, alias="AZURE_FEDERATED_TOKEN_FILE"
     )
+    azure_service_principal_client_id: str | None = Field(
+        default=None, alias="AZURE_SERVICE_PRINCIPAL_CLIENT_ID"
+    )
+    azure_client_secret_file: str | None = Field(
+        default=None, alias="AZURE_CLIENT_SECRET_FILE"
+    )
     azure_runner_execution_enabled: bool = Field(
         default=False, alias="AZURE_RUNNER_EXECUTION_ENABLED"
+    )
+    project_deployment_execution_enabled: bool = Field(
+        default=False, alias="PROJECT_DEPLOYMENT_EXECUTION_ENABLED"
+    )
+    project_deployment_approved_resource_ids: str = Field(
+        default="", alias="PROJECT_DEPLOYMENT_APPROVED_RESOURCE_IDS"
+    )
+    project_deployment_poll_interval_seconds: float = Field(
+        default=5.0,
+        alias="PROJECT_DEPLOYMENT_POLL_INTERVAL_SECONDS",
+        ge=0.1,
+        le=60,
+    )
+    project_deployment_timeout_seconds: int = Field(
+        default=900,
+        alias="PROJECT_DEPLOYMENT_TIMEOUT_SECONDS",
+        ge=30,
+        le=3600,
+    )
+    approval_email_enabled: bool = Field(default=False, alias="APPROVAL_EMAIL_ENABLED")
+    security_scan_retention_days: int = Field(
+        default=90, alias="SECURITY_SCAN_RETENTION_DAYS", ge=1, le=3650
+    )
+    performance_allowed_hosts: str = Field(
+        default="", alias="PERFORMANCE_ALLOWED_HOSTS"
+    )
+    performance_log_max_bytes: int = Field(
+        default=262_144, alias="PERFORMANCE_LOG_MAX_BYTES", ge=4096, le=5_242_880
+    )
+    approval_email_tenant_id: str | None = Field(
+        default=None, alias="APPROVAL_EMAIL_TENANT_ID"
+    )
+    approval_email_sender: str | None = Field(
+        default=None, alias="APPROVAL_EMAIL_SENDER"
+    )
+    approval_email_recipients: str = Field(
+        default="", alias="APPROVAL_EMAIL_RECIPIENTS"
+    )
+    approval_email_approvals_url: str = Field(
+        default="http://localhost:5175/devops/releases",
+        alias="APPROVAL_EMAIL_APPROVALS_URL",
     )
     azure_runner_approved_resource_ids: str = Field(
         default="", alias="AZURE_RUNNER_APPROVED_RESOURCE_IDS"

@@ -61,7 +61,10 @@ def record_step_skipped(
     if all(step.status in SUCCESSFUL_TERMINAL_STATUSES for step in updated_stage.steps):
         stage_target = (
             ExecutionStatus.SKIPPED
-            if all(step.status is ExecutionStatus.SKIPPED for step in updated_stage.steps)
+            if all(
+                step.status is ExecutionStatus.SKIPPED
+                for step in updated_stage.steps
+            )
             else ExecutionStatus.PASSED
         )
         updated_stage = transition(updated_stage, stage_target)

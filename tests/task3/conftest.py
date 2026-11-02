@@ -52,6 +52,16 @@ from app.services.resolvers import StandardTemplateResolver
 TEST_ORGANIZATION_ID = UUID("00000000-0000-0000-0000-000000000401")
 
 
+class ReadyRunner:
+    def require_ready(self, organization_id: UUID) -> None:
+        assert organization_id == TEST_ORGANIZATION_ID
+
+    def require_capabilities(
+        self, organization_id: UUID, _required: frozenset[str]
+    ) -> None:
+        assert organization_id == TEST_ORGANIZATION_ID
+
+
 def command_step(
     step_id: str,
     *,
@@ -179,6 +189,7 @@ class ExecutionApiHarness:
     container: ApplicationContainer
     executor: RecordingExecutor
     execution_queue: ExecutionQueueService
+    workspace_root: Path
 
     def seed(self, stages: tuple[StageDefinition, ...], suffix: str = "api"):
         project = self.container.projects.create_for_organization(
@@ -234,6 +245,7 @@ def execution_api_harness(tmp_path) -> ExecutionApiHarness:
     runs = InMemoryPipelineRunRepository()
     executor = RecordingExecutor()
     execution_queue = ExecutionQueueService(InMemoryExecutionQueueStore())
+    workspace = LocalRunWorkspace(tmp_path)
     container = ApplicationContainer(
         projects=ProjectService(projects),
         pipelines=PipelineService(pipelines, projects),
@@ -244,9 +256,11 @@ def execution_api_harness(tmp_path) -> ExecutionApiHarness:
         pipeline_runs=PipelineRunService(runs, pipelines, configs, definitions),
         pipeline_execution=PipelineExecutionService(
             runs,
-            PipelineExecutionEngine(executor, LocalRunWorkspace(tmp_path)),
+            PipelineExecutionEngine(executor, workspace),
+            workspaces=workspace,
         ),
         execution_queue=execution_queue,
+        runner_readiness=ReadyRunner(),
     )
     app = create_app(container)
     app.dependency_overrides[get_authenticated_principal] = lambda: (
@@ -260,5 +274,5 @@ def execution_api_harness(tmp_path) -> ExecutionApiHarness:
         )
     )
     client = TestClient(app)
-    yield ExecutionApiHarness(client, container, executor, execution_queue)
+    yield ExecutionApiHarness(client, container, executor, execution_queue, tmp_path)
     client.close()

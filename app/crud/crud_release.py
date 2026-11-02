@@ -86,8 +86,7 @@ class SqlReleaseStore:
                 raise ConflictError(
                     "active organization membership is required for release audit"
                 )
-            session.add(
-                ReleaseModel(
+            release_row = ReleaseModel(
                     id=release.id,
                     organization_id=release.organization_id,
                     project_id=str(release.project_id),
@@ -106,7 +105,10 @@ class SqlReleaseStore:
                     idempotency_key_hash=release.idempotency_key_hash,
                     created_at=release.created_at,
                 )
-            )
+            session.add(release_row)
+            # No ORM relationship connects these rows, so force the parent
+            # insert before artifacts that reference its verified image key.
+            session.flush()
             session.add_all(
                 ReleaseArtifactModel(
                     id=item.id,

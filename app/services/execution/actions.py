@@ -1,6 +1,10 @@
 import asyncio
+import base64
 import json
 import os
+import re
+import shutil
+import sys
 import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -10,7 +14,7 @@ from urllib.request import urlopen
 
 from app.core.exceptions import UnsupportedOperationError
 from app.domain.common.errors import DomainValidationError
-from app.domain.pipelines.definitions import BuiltInActionReference
+from app.domain.pipelines.definitions import BuiltInActionReference, ContainerCommand
 from app.domain.pipelines.paths import validate_dockerfile_directory
 from app.domain.runs.models import PipelineRun
 from app.domain.runs.status import ExecutionStatus
@@ -53,6 +57,80 @@ class ActionRegistry:
     def concurrency_target(self, reference: str) -> str | None:
         target = getattr(self.lookup(reference), "concurrency_target", None)
         return target if isinstance(target, str) and target else None
+
+
+class UnsupportedRunnerAction:
+    """Fail closed for actions needing an approved builder or deploy adapter."""
+
+    def __init__(self, reason: str) -> None:
+        self._reason = reason
+
+    async def execute(
+        self, action, run, workspace, on_output=None
+    ) -> CommandExecutionResult:
+        now = datetime.now(UTC)
+        message = f"execution blocked: {self._reason}\n"
+        if on_output is not None:
+            on_output("stderr", message)
+        return CommandExecutionResult(
+            "", message, 126, now, now, stderr_streamed=on_output is not None
+        )
+
+
+class ContainerSourceCheckoutAction:
+    """Clone an exact commit inside the restricted LOCAL_DOCKER boundary."""
+
+    def __init__(self, repositories, executor, image: str) -> None:
+        self._repositories = repositories
+        self._executor = executor
+        self._image = image
+
+    async def execute(self, action, run, workspace, on_output=None):
+        started_at = datetime.now(UTC)
+        if run.repository_id is None or run.source_commit is None:
+            return SourceCheckoutAction._failure(
+                started_at, "repository and exact source commit are required"
+            )
+        access = self._repositories.checkout_access(run.repository_id)
+        if access.repository.pipeline_id != run.pipeline_id:
+            return SourceCheckoutAction._failure(
+                started_at, "repository belongs to another pipeline"
+            )
+        encoded = base64.b64encode(
+            f"{access.username}:{access.pat_token}".encode()
+        ).decode()
+        clone = ContainerCommand(
+            self._image,
+            (
+                "-c",
+                "safe.directory=/workspace",
+                "clone",
+                "--no-checkout",
+                access.repository.repository_url,
+                ".",
+            ),
+            timeout_seconds=300,
+            environment=(
+                ("GIT_CONFIG_COUNT", "1"),
+                ("GIT_CONFIG_KEY_0", "http.extraHeader"),
+                ("GIT_CONFIG_VALUE_0", f"Authorization: Basic {encoded}"),
+            ),
+        )
+        result = await self._executor.execute(clone, workspace, on_output)
+        if not result.succeeded:
+            return result
+        checkout = ContainerCommand(
+            self._image,
+            (
+                "-c",
+                "safe.directory=/workspace",
+                "checkout",
+                "--detach",
+                run.source_commit,
+            ),
+            timeout_seconds=120,
+        )
+        return await self._executor.execute(checkout, workspace, on_output)
 
 
 class SourceCheckoutAction:
@@ -195,16 +273,46 @@ async def _command(
     *,
     outputs: tuple[tuple[str, str], ...] = (),
     on_output: Callable[[str, str], None] | None = None,
+    timeout_seconds: int | None = None,
+    cwd: Path | None = None,
 ) -> CommandExecutionResult:
     started_at = datetime.now(UTC)
+    stdout_capture = BoundedStreamCapture(262_144)
+    stderr_capture = BoundedStreamCapture(262_144)
     try:
+        command = argv
+        process_environment = None
+        if argv and argv[0] == "az":
+            process_environment = os.environ.copy()
+            process_environment.update(
+                {
+                    "AZURE_CORE_NO_COLOR": "true",
+                    "NO_COLOR": "1",
+                    "TERM": "dumb",
+                }
+            )
+        if argv and argv[0] == "az" and sys.platform.startswith("win"):
+            az_command = shutil.which("az.cmd")
+            if az_command:
+                cli_python = Path(az_command).resolve().parent.parent / "python.exe"
+                if cli_python.is_file():
+                    command = (
+                        str(cli_python),
+                        "-I",
+                        "-X",
+                        "utf8",
+                        "-B",
+                        "-m",
+                        "azure.cli",
+                        *argv[1:],
+                    )
         process = await asyncio.create_subprocess_exec(
-            *argv,
+            *command,
+            cwd=str(cwd) if cwd is not None else None,
+            env=process_environment,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout_capture = BoundedStreamCapture(262_144)
-        stderr_capture = BoundedStreamCapture(262_144)
 
         async def consume(
             stream: asyncio.StreamReader | None,
@@ -218,11 +326,27 @@ async def _command(
                 if on_output is not None:
                     on_output(name, chunk.decode(errors="replace"))
 
-        await asyncio.gather(
-            consume(process.stdout, "stdout", stdout_capture),
-            consume(process.stderr, "stderr", stderr_capture),
-            process.wait(),
-        )
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(
+                    consume(process.stdout, "stdout", stdout_capture),
+                    consume(process.stderr, "stderr", stderr_capture),
+                    process.wait(),
+                ),
+                timeout=timeout_seconds,
+            )
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            return CommandExecutionResult(
+                stdout=stdout_capture.text(),
+                stderr="Command exceeded the configured timeout",
+                exit_code=124,
+                started_at=started_at,
+                finished_at=datetime.now(UTC),
+                stdout_truncated=stdout_capture.truncated,
+                stderr_truncated=stderr_capture.truncated,
+            )
     except OSError as exc:
         return CommandExecutionResult(
             stdout="",
@@ -347,9 +471,240 @@ class ContainerBuildAction:
         return await _command(command, outputs=outputs, on_output=on_output)
 
 
+class AcrTaskBuildAction:
+    """Build and publish an OCI image with an isolated Azure ACR quick task."""
+
+    def __init__(
+        self,
+        subscription_id: str | None,
+        acr_login_server: str | None,
+        acr_repository: str | None,
+        timeout_seconds: int = 3600,
+        registry_resolver=None,
+    ) -> None:
+        self._subscription = (subscription_id or "").strip()
+        self._server = (acr_login_server or "").strip().rstrip("/").casefold()
+        self._repository = (acr_repository or "").strip("/").casefold()
+        self._timeout_seconds = timeout_seconds
+        self._registry_resolver = registry_resolver
+
+    def _registry_name(self) -> str | None:
+        match = re.fullmatch(r"([a-z0-9]{5,50})\.azurecr\.io", self._server)
+        return match.group(1) if match else None
+
+    @staticmethod
+    def _context_ignore(_directory: str, names: list[str]) -> set[str]:
+        """Exclude runner-generated files before Azure CLI packs the context.
+
+        The LOCAL_DOCKER worker creates a Linux virtualenv under ``.sdlc``.
+        On Windows that contains Unix symlinks which Azure CLI cannot stat while
+        creating its upload tarball. These files are execution evidence/cache,
+        never Docker build inputs.
+        """
+        excluded = {
+            ".git",
+            ".sdlc",
+            ".venv",
+            "venv",
+            "node_modules",
+            "__pycache__",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+        }
+        return {name for name in names if name.casefold() in excluded}
+
+    async def execute(self, action, run, workspace, on_output=None):
+        started_at = datetime.now(UTC)
+        subscription = self._subscription
+        server = self._server
+        repository = self._repository
+        inputs = action.input_values()
+        if inputs.get("subscription_id"):
+            subscription = str(inputs["subscription_id"]).strip()
+            server = str(inputs.get("login_server", "")).strip().casefold()
+            repository = str(inputs.get("image_repository", "")).strip("/").casefold()
+        elif self._registry_resolver is not None:
+            target = self._registry_resolver(run.pipeline_id)
+            subscription = str(target["subscription_id"]).strip()
+            server = str(target["login_server"]).strip().rstrip("/").casefold()
+            repository = str(target["image_repository"]).strip("/").casefold()
+        match = re.fullmatch(r"([a-z0-9]{5,50})\.azurecr\.io", server)
+        registry_name = match.group(1) if match else None
+        if not subscription or not registry_name or not repository:
+            return SourceCheckoutAction._failure(
+                started_at, "authorized ACR Tasks build target is not configured"
+            )
+        try:
+            directory = validate_dockerfile_directory(
+                str(action.input_values().get("directory", "."))
+            )
+            workspace_root = workspace.resolve()
+            context = (
+                workspace_root
+                if directory == "."
+                else (workspace_root / directory).resolve()
+            )
+            context.relative_to(workspace_root)
+            dockerfile = (context / "Dockerfile").resolve()
+            dockerfile.relative_to(context)
+        except (DomainValidationError, ValueError):
+            return SourceCheckoutAction._failure(
+                started_at, "Dockerfile directory escapes the run workspace"
+            )
+        if not dockerfile.is_file():
+            return SourceCheckoutAction._failure(
+                started_at, "application Dockerfile was not found in the build context"
+            )
+        source_suffix = (run.source_commit or "unknown")[:12].casefold()
+        run_identity = str(run.id).replace("-", "").casefold()
+        tag = f"{source_suffix}-{run_identity}"
+        repository_tag = f"{repository}:{tag}"
+        image_reference = f"{server}/{repository_tag}"
+        outputs = (
+            ("image_ref", image_reference),
+            ("image_reference", image_reference),
+        )
+        with tempfile.TemporaryDirectory(prefix="orvion-acr-context-") as tmp:
+            clean_context = Path(tmp) / "context"
+            shutil.copytree(
+                context,
+                clean_context,
+                ignore=self._context_ignore,
+            )
+            clean_dockerfile = clean_context / "Dockerfile"
+            if not clean_dockerfile.is_file():
+                return SourceCheckoutAction._failure(
+                    started_at, "Dockerfile was not copied into the ACR build context"
+                )
+            command = (
+                "az",
+                "acr",
+                "build",
+                "--subscription",
+                subscription,
+                "--registry",
+                registry_name,
+                "--image",
+                repository_tag,
+                "--file",
+                str(clean_dockerfile),
+                str(clean_context),
+            )
+            return await _command(
+                command,
+                outputs=outputs,
+                on_output=on_output,
+                timeout_seconds=self._timeout_seconds,
+                # Keep Azure CLI out of both the Orvion process directory and
+                # the disposable archive directory. The configured "." is the
+                # checked-out application workspace, never the platform repo.
+                cwd=workspace_root,
+            )
+
+
+class AcrRegistryPublishAction:
+    """Verify the ACR-published tag and capture its immutable sha256 digest."""
+
+    def __init__(
+        self,
+        subscription_id: str | None,
+        acr_login_server: str | None,
+        acr_repository: str | None,
+        timeout_seconds: int = 60,
+        registry_resolver=None,
+    ) -> None:
+        self._subscription = (subscription_id or "").strip()
+        self._server = (acr_login_server or "").strip().rstrip("/").casefold()
+        self._repository = (acr_repository or "").strip("/").casefold()
+        self._timeout_seconds = timeout_seconds
+        self._registry_resolver = registry_resolver
+
+    async def execute(self, action, run, workspace, on_output=None):
+        started_at = datetime.now(UTC)
+        subscription = self._subscription
+        server = self._server
+        repository = self._repository
+        inputs = action.input_values()
+        if inputs.get("subscription_id"):
+            subscription = str(inputs["subscription_id"]).strip()
+            server = str(inputs.get("login_server", "")).strip().casefold()
+            repository = str(inputs.get("image_repository", "")).strip("/").casefold()
+        elif self._registry_resolver is not None:
+            target = self._registry_resolver(run.pipeline_id)
+            subscription = str(target["subscription_id"]).strip()
+            server = str(target["login_server"]).strip().rstrip("/").casefold()
+            repository = str(target["image_repository"]).strip("/").casefold()
+        operation = str(action.input_values().get("operation", "publish"))
+        if operation == "digest":
+            digest = run.output_values().get("image_digest")
+            if not digest:
+                return SourceCheckoutAction._failure(
+                    started_at, "published image digest is missing"
+                )
+            return CommandExecutionResult(
+                f"Immutable image: {digest}\n", "", 0, started_at, datetime.now(UTC)
+            )
+        if not subscription or not server or not repository:
+            return SourceCheckoutAction._failure(
+                started_at, "authorized ACR publish target is not configured"
+            )
+        image_reference = run.output_values().get("image_reference", "")
+        prefix = f"{server}/{repository}:"
+        if not image_reference.startswith(prefix):
+            return SourceCheckoutAction._failure(
+                started_at,
+                "built image reference does not match the configured ACR repository",
+            )
+        registry_name = server.split(".", 1)[0]
+        repository_tag = image_reference[len(server) + 1 :]
+        result = await _command(
+            (
+                "az",
+                "acr",
+                "repository",
+                "show",
+                "--subscription",
+                subscription,
+                "--name",
+                registry_name,
+                "--image",
+                repository_tag,
+                "--query",
+                "digest",
+                "--output",
+                "tsv",
+            ),
+            on_output=None,
+            timeout_seconds=self._timeout_seconds,
+        )
+        if not result.succeeded:
+            if on_output is not None and result.stderr:
+                on_output("stderr", result.stderr)
+            return result
+        digest = result.stdout.strip().casefold()
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            return SourceCheckoutAction._failure(
+                started_at, "ACR returned an invalid immutable image digest"
+            )
+        immutable = f"{server}/{repository}@{digest}"
+        message = f"Published immutable image: {immutable}\n"
+        if on_output is not None:
+            on_output("stdout", message)
+        return CommandExecutionResult(
+            message,
+            "",
+            0,
+            started_at,
+            datetime.now(UTC),
+            outputs=(("image_digest", immutable),),
+            stdout_streamed=on_output is not None,
+        )
+
+
 def _azure_not_configured(started_at: datetime) -> CommandExecutionResult:
     return CommandExecutionResult(
-        stdout="Azure deployment is not configured for this pipeline.\n",
+        stdout="",
         stderr="",
         exit_code=0,
         started_at=started_at,

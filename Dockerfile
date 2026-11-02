@@ -29,9 +29,10 @@ COPY alembic.ini .
 COPY alembic alembic
 COPY app app
 
-RUN useradd --system --uid 10001 --no-create-home service \
-    && mkdir -p /app/.pipeline-workspaces \
-    && chown service /app/.pipeline-workspaces
+RUN useradd --system --uid 10001 --create-home --home-dir /home/service service \
+    && mkdir -p /home/service /app/.pipeline-workspaces \
+    && chown -R service:service /home/service /app/.pipeline-workspaces
+ENV HOME=/home/service
 USER service
 
 EXPOSE 8000

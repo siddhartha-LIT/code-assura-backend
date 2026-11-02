@@ -17,6 +17,7 @@ from sqlalchemy.pool import StaticPool
 from app.auth.dependencies import get_authenticated_principal
 from app.auth.models import ActorType, AuthenticatedPrincipal
 from app.auth.permissions import Role
+from app.core.config import settings
 from app.core.container import ApplicationContainer
 from app.core.exceptions import UnsupportedOperationError
 from app.crud.crud_pipeline import (
@@ -314,6 +315,7 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
         "SECURITY",
         "PACKAGE",
         "DEV",
+        "DEV GATE",
     ]
     package = next(group for group in definition.groups if group.group_id == "package")
     dev = next(group for group in definition.groups if group.group_id == "dev")
@@ -328,10 +330,16 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
     scan = package.stages[1].steps[0].operation
     publish = package.stages[3].steps[0].operation
     digest = package.stages[4].steps[0].operation
-    deploy = dev.stages[1].steps[0].operation
+    dev_gate = next(
+        group for group in definition.groups if group.group_id == "dev_gate"
+    )
+    assert dev_gate.depends_on == ("dev",)
+    deploy = dev.stages[4].steps[0].operation
     assert isinstance(build, BuiltInActionReference)
     assert build.reference == "container.build@1"
-    assert build.input_values() == {
+    assert {
+        key: build.input_values()[key] for key in ("context", "directory", "dockerfile")
+    } == {
         "context": "/workspace",
         "directory": ".",
         "dockerfile": "/workspace/Dockerfile",
@@ -343,7 +351,7 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
     assert publish.reference == "registry.publish@1"
     assert isinstance(digest, BuiltInActionReference)
     assert digest.reference == "registry.publish@1"
-    assert digest.input_values() == {"operation": "digest"}
+    assert digest.input_values()["operation"] == "digest"
     assert isinstance(deploy, BuiltInActionReference)
     assert deploy.reference == "azure.container-app.deploy@1"
     assert deploy.input_values() == {"operation": "deploy"}
@@ -404,6 +412,87 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
     assert {
         step_id: restored_steps[step_id].continue_on_error for step_id in steps
     } == {step_id: step.continue_on_error for step_id, step in steps.items()}
+
+
+def test_frontend_react_template_has_expected_stages_and_shared_delivery() -> None:
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "templates"
+        / "react-pipeline.yaml"
+    ).read_text(encoding="utf-8")
+    definition = PipelineYamlResolver(
+        {
+            "language": "react",
+            "runtime_version": "22",
+            "framework": "Vite",
+            "artifact_type": "oci_container",
+            "coverage_threshold": 0,
+            "dockerfile_directory": ".",
+            "docker_build_context": "/workspace",
+            "dockerfile_path": "/workspace/Dockerfile",
+            "trivy_severity": "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL",
+        }
+    ).resolve(_config(source))
+
+    assert [group.group_id for group in definition.groups] == [
+        "source",
+        "validate",
+        "build",
+        "test",
+        "security",
+        "package",
+        "dev",
+        "dev_gate",
+    ]
+    groups = {group.group_id: group for group in definition.groups}
+    assert [stage.stage_id for stage in groups["build"].stages] == [
+        "runtime_setup",
+        "dependency_installation",
+        "production_build",
+    ]
+    assert [stage.stage_id for stage in groups["test"].stages] == [
+        "eslint",
+        "typescript_type_check",
+        "unit_tests_coverage",
+    ]
+    assert [stage.stage_id for stage in groups["security"].stages] == [
+        "gitleaks_secret_scan",
+        "semgrep_sast",
+        "npm_audit_dependency_scan",
+        "trivy_repository_scan",
+    ]
+    steps = {
+        step.step_id: step
+        for group in definition.groups
+        for stage in group.stages
+        for step in stage.steps
+    }
+    assert steps["npm_clean_install"].operation.argv == (
+        "npm",
+        "ci",
+        "--no-audit",
+        "--no-fund",
+    )
+    assert steps["build_react_application"].operation.argv == (
+        "npm",
+        "run",
+        "build",
+    )
+    assert steps["eslint_check"].continue_on_error is True
+    assert steps["typescript_check"].continue_on_error is True
+    assert steps["npm_test_coverage"].continue_on_error is True
+    assert isinstance(
+        steps["build_application_image"].operation, BuiltInActionReference
+    )
+    assert steps["build_application_image"].operation.reference == "container.build@1"
+    assert isinstance(
+        steps["deploy_immutable_image"].operation, BuiltInActionReference
+    )
+    assert (
+        steps["deploy_immutable_image"].operation.reference
+        == "azure.container-app.deploy@1"
+    )
 
 
 @pytest.mark.parametrize(
@@ -506,15 +595,20 @@ def test_backend_python_template_trivy_commands_use_single_severity_argument() -
         repository.operation.argv[repository.operation.argv.index("--severity") + 1]
         == "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
     )
-    assert repository.operation.argv[
-        repository.operation.argv.index("--exit-code") + 1
-    ] == "0"
-    assert repository.operation.argv[
-        repository.operation.argv.index("--scanners") + 1
-    ] == "vuln"
-    assert repository.operation.argv[
-        repository.operation.argv.index("--detection-priority") + 1
-    ] == "comprehensive"
+    assert (
+        repository.operation.argv[repository.operation.argv.index("--exit-code") + 1]
+        == "0"
+    )
+    assert (
+        repository.operation.argv[repository.operation.argv.index("--scanners") + 1]
+        == "vuln"
+    )
+    assert (
+        repository.operation.argv[
+            repository.operation.argv.index("--detection-priority") + 1
+        ]
+        == "comprehensive"
+    )
     assert repository.operation.argv[
         repository.operation.argv.index("--file-patterns") + 1
     ].startswith("pip:requirements")
@@ -523,7 +617,11 @@ def test_backend_python_template_trivy_commands_use_single_severity_argument() -
         repository.operation.argv[repository.operation.argv.index("--output") + 1]
         == "/workspace/.sdlc/trivy-repository.json"
     )
-    assert repository.operation.shared_cache == "trivy-db"
+    assert repository.operation.shared_cache is None
+    assert (
+        repository.operation.argv[repository.operation.argv.index("--cache-dir") + 1]
+        == "/workspace/.sdlc/cache/trivy"
+    )
     assert repository.operation.argv.count("/workspace") == 1
     assert repository.continue_on_error is True
 
@@ -539,14 +637,18 @@ def test_backend_python_template_trivy_commands_use_single_severity_argument() -
     assert image.operation.argv[image.operation.argv.index("--scanners") + 1] == (
         "vuln"
     )
-    assert image.operation.argv[
-        image.operation.argv.index("--detection-priority") + 1
-    ] == "comprehensive"
+    assert (
+        image.operation.argv[image.operation.argv.index("--detection-priority") + 1]
+        == "comprehensive"
+    )
     assert "--list-all-pkgs" in image.operation.argv
     assert image.operation.argv[image.operation.argv.index("--output") + 1] == (
         "/workspace/.sdlc/trivy-image.json"
     )
-    assert image.operation.shared_cache == "trivy-db"
+    assert image.operation.shared_cache is None
+    assert image.operation.argv[image.operation.argv.index("--cache-dir") + 1] == (
+        "/workspace/.sdlc/cache/trivy"
+    )
     assert image.operation.argv.count("${outputs.image_reference}") == 1
     assert image.continue_on_error is True
 
@@ -579,7 +681,7 @@ def test_backend_python_template_bandit_excludes_runtime_directories() -> None:
 
     assert isinstance(bandit.operation, ContainerCommand)
     assert bandit.operation.argv == (
-        ".sdlc/venv/bin/bandit",
+        "/workspace/.sdlc/venv/bin/bandit",
         "-r",
         ".",
         "-x",
@@ -587,7 +689,7 @@ def test_backend_python_template_bandit_excludes_runtime_directories() -> None:
         "-f",
         "json",
         "-o",
-        ".sdlc/bandit.json",
+        "/workspace/.sdlc/bandit.json",
         "--exit-zero",
     )
     exclusions = bandit.operation.argv[4].split(",")
@@ -625,9 +727,18 @@ def test_nested_dockerfile_directory_resolves_validation_and_build() -> None:
         "-f",
         "/workspace/services/orders/Dockerfile",
     )
+    requirements = steps["requirements_detected"].operation
+    assert isinstance(requirements, ContainerCommand)
+    assert requirements.working_directory == "services/orders"
+    pytest_command = steps["pytest_coverage"].operation
+    assert isinstance(pytest_command, ContainerCommand)
+    assert pytest_command.working_directory == "services/orders"
+    assert "--junitxml=/workspace/.sdlc/junit.xml" in pytest_command.argv
     build = steps["build_application_image"].operation
     assert isinstance(build, BuiltInActionReference)
-    assert build.input_values() == {
+    assert {
+        key: build.input_values()[key] for key in ("context", "directory", "dockerfile")
+    } == {
         "context": "/workspace/services/orders",
         "directory": "services/orders",
         "dockerfile": "/workspace/services/orders/Dockerfile",
@@ -701,7 +812,66 @@ def test_local_run_uses_backend_template_without_reading_application_yaml() -> N
     assert call["commit_author"] == "Ada"
 
 
-def test_db_backed_local_run_ignores_stale_resolved_definition_context() -> None:
+def test_local_run_selects_react_template_for_frontend_component() -> None:
+    pipeline_id, repository_id = uuid4(), uuid4()
+    repositories = Mock()
+    repositories.get_repository.return_value = SimpleNamespace(pipeline_id=pipeline_id)
+    repositories.resolve_branch.return_value = "b" * 40
+    repositories.commit_metadata.return_value = CommitMetadata("Grace", "ui", None)
+    component = SimpleNamespace(
+        language=ComponentLanguage.REACT,
+        language_version="22",
+        framework=ComponentFramework.VITE,
+        artifact_type=ArtifactType.OCI_CONTAINER,
+        dockerfile_directory="frontend",
+    )
+    components = Mock()
+    components.list.return_value = ((component,), 1)
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "app"
+        / "templates"
+        / "react-pipeline.yaml"
+    ).read_text(encoding="utf-8")
+    config = _config(source)
+    definition = PipelineYamlResolver(
+        {
+            "language": "react",
+            "runtime_version": "22",
+            "framework": "Vite",
+            "artifact_type": "oci_container",
+            "coverage_threshold": 0,
+            "dockerfile_directory": "frontend",
+            "docker_build_context": "/workspace/frontend",
+            "dockerfile_path": "/workspace/frontend/Dockerfile",
+            "scanner_exclude_csv": ".sdlc,node_modules",
+            "scanner_exclude_regex": r"(^|/)(\.sdlc|node_modules)(/|$)",
+            "trivy_severity": "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL",
+        }
+    ).resolve(config)
+    configs = Mock()
+    configs.publish_yaml.return_value = config
+    configs.get_resolved_definition.return_value = definition
+    runs = Mock()
+    runs.create.return_value = "created"
+
+    result = LocalPipelineRunService(repositories, components, configs, runs).prepare(
+        pipeline_id, repository_id, "main"
+    )
+
+    assert result == "created"
+    published_source = configs.publish_yaml.call_args.args[1]
+    published_values = configs.publish_yaml.call_args.args[2]
+    assert "Validate React Workload" in published_source
+    assert "Validate Python Workload" not in published_source
+    assert published_values["runtime_version"] == "22"
+    assert published_values["docker_build_context"] == "/workspace/frontend"
+
+
+def test_db_backed_local_run_ignores_stale_resolved_definition_context(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(settings, "auth_enabled", False)
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -838,6 +1008,7 @@ def test_db_backed_local_run_ignores_stale_resolved_definition_context() -> None
         local_pipeline_runs=local_runs,
         pipeline_execution=execution,
         execution_queue=ExecutionQueueService(InMemoryExecutionQueueStore()),
+        runner_readiness=SimpleNamespace(require_ready=lambda _organization_id: None),
     )
 
     from app.auth.dependencies import get_authorized_pipeline_execute
@@ -862,8 +1033,10 @@ def test_db_backed_local_run_ignores_stale_resolved_definition_context() -> None
         )
 
     assert response.status_code == 201, response.text
+    assert response.json()["run_mode"] == "validation_only"
     run = run_store.get(UUID(response.json()["id"]))
     assert run is not None
+    assert run.trigger_type == "MANUAL_VALIDATION"
     execute_claimed.assert_not_awaited()
     queued = container.execution_queue.get_for_run(organization_id, run.id)
     assert queued.run_id == run.id

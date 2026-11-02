@@ -26,7 +26,7 @@ class ReleaseModel(Base):
     __table_args__ = (
         CheckConstraint("status IN ('ready','revoked')", name="ck_releases_status"),
         CheckConstraint(
-            "source_run_status = 'passed'", name="ck_releases_source_run_passed"
+            "source_run_status = 'PASSED'", name="ck_releases_source_run_passed"
         ),
         CheckConstraint(
             "image_digest ~ '^[0-9a-f]{64}$'", name="ck_releases_digest_sha256"
@@ -158,7 +158,7 @@ class ReleaseModel(Base):
     )
     source_commit: Mapped[str] = mapped_column(String(255), nullable=False)
     source_run_status: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="passed", server_default="passed"
+        String(50), nullable=False, default="PASSED", server_default="PASSED"
     )
     deployment_target_id: Mapped[UUID] = mapped_column(
         Uuid,

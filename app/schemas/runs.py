@@ -27,6 +27,16 @@ class LocalPipelineRunCreateRequest(BaseModel):
 
     repository_id: UUID
     branch: OptionalText
+    mode: Literal["validation_only", "full_ci", "full_cicd"] = "validation_only"
+
+
+class PipelineRunEligibilityResponse(BaseModel):
+    mode: Literal["validation_only", "full_ci", "full_cicd"]
+    eligible: bool
+    required_capabilities: list[str]
+    available_capabilities: list[str]
+    blockers: list[str]
+    component_id: UUID | None = None
 
 
 class RunCountersResponse(BaseModel):
@@ -125,6 +135,7 @@ class PipelineRunSummaryResponse(BaseModel):
     source_branch: str | None
     repository_id: UUID | None
     trigger_type: str | None
+    run_mode: Literal["validation_only", "full_ci", "full_cicd"] | None = None
     triggered_by: str | None
     commit_author: str | None = None
     commit_message: str | None = None

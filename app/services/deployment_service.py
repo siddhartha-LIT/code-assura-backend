@@ -101,9 +101,11 @@ class DeploymentConfigurationService:
             values["container_app_resource_id"],
             "Container App",
         )
+        # The managed environment may be an authorized cross-resource-group
+        # environment. The registry and workload app remain scoped to the
+        # selected target resource group; app.environmentId proves membership.
         for resource, label in (
             (registry, "ACR registry"),
-            (environment, "Container Apps environment"),
             (app, "Container App"),
         ):
             if (

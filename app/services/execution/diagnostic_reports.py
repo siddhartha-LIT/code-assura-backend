@@ -16,6 +16,15 @@ def write_diagnostic_report(
     result: CommandExecutionResult,
     workspace: Path,
 ) -> None:
+    if step_definition_id == "npm_audit":
+        try:
+            parsed = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            return
+        report = workspace / ".sdlc" / "npm-audit.json"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(json.dumps(parsed, indent=2), encoding="utf-8")
+        return
     if step_definition_id != "mypy":
         return
     diagnostics = []

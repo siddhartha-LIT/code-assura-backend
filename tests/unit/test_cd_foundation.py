@@ -152,6 +152,27 @@ def test_target_is_tenant_scoped_and_uses_discovered_resource_relationships():
         )
 
 
+def test_target_accepts_authorized_cross_resource_group_environment():
+    organization_id, connection, service = services()
+    environment_id = (
+        "/subscriptions/subscription-a/resourceGroups/shared-rg/providers/"
+        "Microsoft.App/managedEnvironments/dev-env"
+    )
+    service._azure._provider.environment_id = environment_id
+    values = target_values(connection)
+    values["container_app_environment_resource_id"] = environment_id
+
+    target = service.save_target(
+        organization_id=organization_id,
+        project_id=uuid4(),
+        pipeline_id=uuid4(),
+        created_by_user_id=uuid4(),
+        **values,
+    )
+
+    assert target.container_app_environment_resource_id == environment_id
+
+
 def test_cd_versions_are_append_only_and_strategy_capabilities_are_honest():
     organization_id, connection, service = services()
     pipeline_id = uuid4()
@@ -196,10 +217,15 @@ def test_release_critical_template_steps_are_blocking():
         "publish_image",
         "record_image_digest",
         "precheck_dev_deployment",
+        "precheck_dev_migration",
+        "run_dev_migration",
+        "verify_dev_migration",
         "deploy_immutable_image",
         "verify_revision",
         "validate_deployment_status",
         "application_health_check",
+        "verify_dev_approval",
+        "finalize_dev_deployment",
     ):
         block = content.split(f"- name: {step}", 1)[1].split("- name:", 1)[0]
         assert "continue_on_error: false" in block

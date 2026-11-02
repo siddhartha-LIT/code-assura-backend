@@ -15,6 +15,14 @@ class LocalRunWorkspace:
         workspace.mkdir(parents=True, exist_ok=True)
         return workspace
 
+    def clone(self, source_run_id: EntityId, target_run_id: EntityId) -> bool:
+        source = self._workspace(source_run_id)
+        if not source.is_dir():
+            return False
+        target = self._workspace(target_run_id)
+        shutil.copytree(source, target, dirs_exist_ok=True)
+        return True
+
     def cleanup(self, run_id: EntityId) -> None:
         workspace = self._workspace(run_id)
         if workspace.exists():

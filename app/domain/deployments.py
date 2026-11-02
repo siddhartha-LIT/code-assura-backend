@@ -17,6 +17,7 @@ class DeploymentStrategyKind(StrEnum):
     SINGLE_REVISION = "single_revision"
     BLUE_GREEN = "blue_green"
     CANARY = "canary"
+    AB = "ab"
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,15 @@ STRATEGIES = (
         (DeploymentEnvironment.DEV,),
         False,
         "Versioned definition only; progressive traffic execution is not implemented.",
+    ),
+    DeploymentStrategyDefinition(
+        DeploymentStrategyKind.AB,
+        1,
+        "A/B traffic split",
+        "azure_container_apps",
+        (DeploymentEnvironment.DEV,),
+        False,
+        "Versioned definition only; weighted traffic execution uses project delivery.",
     ),
 )
 

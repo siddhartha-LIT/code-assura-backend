@@ -66,8 +66,7 @@ class PipelineComponentService:
             language_version=language_version,
             dockerfile_directory=dockerfile_directory,
         )
-        self._components.add(record)
-        return record
+        return self._components.save_current(record)
 
     def options(self) -> dict[str, object]:
         return self._components.options()

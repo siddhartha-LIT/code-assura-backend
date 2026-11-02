@@ -17,6 +17,7 @@ from app.domain.execution_jobs import (
     ExecutionJobStatus,
     RunnerExecutionRequest,
 )
+from app.domain.runs.status import TERMINAL_STATUSES
 from app.services.execution.security import SecretRedactor
 
 logger = logging.getLogger("orvion.execution.worker")
@@ -129,12 +130,22 @@ class ExecutionQueueService:
 class ExistingEngineRunner:
     """Compatibility adapter. It is a runner contract, not an isolation boundary."""
 
-    def __init__(self, execution, runs, pipelines, projects, *, enabled=False) -> None:
+    def __init__(
+        self,
+        execution,
+        runs,
+        pipelines,
+        projects,
+        *,
+        enabled=False,
+        post_execution=None,
+    ) -> None:
         self._execution = execution
         self._runs = runs
         self._pipelines = pipelines
         self._projects = projects
         self._enabled = enabled
+        self._post_execution = post_execution
 
     def request_for(self, job: ExecutionJob) -> RunnerExecutionRequest:
         if not self._enabled:
@@ -161,7 +172,20 @@ class ExistingEngineRunner:
         )
 
     async def execute(self, request: RunnerExecutionRequest) -> None:
-        await self._execution.execute(request.run_id)
+        # A post-execution delivery failure may be retried by the queue.  The CI
+        # run is immutable once terminal, so retry only the delivery handoff.
+        run = self._runs.get(request.run_id) if self._runs is not None else None
+        if run is None or run.status not in TERMINAL_STATUSES:
+            try:
+                await self._execution.execute(request.run_id)
+            except Exception as exc:
+                self._runs.fail_active_execution(
+                    request.run_id,
+                    f"Worker execution failed: {type(exc).__name__}",
+                )
+                raise
+        if self._post_execution is not None:
+            await self._post_execution(request)
 
 
 class ExecutionWorker:

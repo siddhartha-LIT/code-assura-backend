@@ -1,0 +1,11 @@
+services:
+  backend:
+    environment:
+      AZURE_SERVICE_PRINCIPAL_CLIENT_ID: ${AZURE_SERVICE_PRINCIPAL_CLIENT_ID:?set the service principal client ID}
+      AZURE_CLIENT_SECRET_FILE: /run/secrets/azure_client_secret
+    secrets:
+      - azure_client_secret
+
+secrets:
+  azure_client_secret:
+    file: ${AZURE_CLIENT_SECRET_HOST_FILE:?set the absolute client-secret file path}

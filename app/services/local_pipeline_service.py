@@ -30,7 +30,13 @@ class LocalPipelineRunService:
         self._runs = runs
 
     def prepare(
-        self, pipeline_id: EntityId, repository_id: EntityId, branch: str
+        self,
+        pipeline_id: EntityId,
+        repository_id: EntityId,
+        branch: str,
+        *,
+        mode: str = "validation_only",
+        registry_binding: dict[str, str] | None = None,
     ) -> PipelineRun:
         repository = self._repositories.get_repository(repository_id)
         if repository.pipeline_id != pipeline_id:
@@ -45,9 +51,16 @@ class LocalPipelineRunService:
             repository_id,
             branch,
             commit_sha,
-            trigger_type="MANUAL",
+            trigger_type=(
+                "MANUAL_VALIDATION"
+                if mode == "validation_only"
+                else "MANUAL_CICD"
+                if mode == "full_cicd"
+                else "MANUAL"
+            ),
             triggered_by="authenticated platform user",
             commit=commit,
+            registry_binding=registry_binding,
         )
 
     def prepare_at_commit(
@@ -61,6 +74,7 @@ class LocalPipelineRunService:
         triggered_by: str | None,
         commit: CommitMetadata | None = None,
         pull_request_number: int | None = None,
+        registry_binding: dict[str, str] | None = None,
     ) -> PipelineRun:
         repository = self._repositories.get_repository(repository_id)
         if repository.pipeline_id != pipeline_id:
@@ -70,13 +84,18 @@ class LocalPipelineRunService:
             raise OperationNotReadyError("pipeline has no component configuration")
         component = components[-1]
         commit = commit or self._repositories.commit_metadata(repository_id, commit_sha)
-        if component.language is not ComponentLanguage.PYTHON:
+        template_names = {
+            ComponentLanguage.PYTHON: "python-pipeline.yaml",
+            ComponentLanguage.REACT: "react-pipeline.yaml",
+        }
+        template_name = template_names.get(component.language)
+        if template_name is None:
             raise OperationNotReadyError(
                 "no backend-owned pipeline template supports language: "
                 f"{component.language.value}"
             )
         template_path = (
-            Path(__file__).resolve().parents[1] / "templates" / "python-pipeline.yaml"
+            Path(__file__).resolve().parents[1] / "templates" / template_name
         )
         source = template_path.read_text(encoding="utf-8")
         dockerfile_directory = validate_dockerfile_directory(
@@ -107,6 +126,21 @@ class LocalPipelineRunService:
                     r"alembic|docs|scripts)(/|$)"
                 ),
                 "trivy_severity": "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL",
+                "registry_azure_connection_id": (
+                    registry_binding or {}
+                ).get("azure_connection_id", ""),
+                "registry_subscription_id": (registry_binding or {}).get(
+                    "subscription_id", ""
+                ),
+                "registry_resource_id": (registry_binding or {}).get(
+                    "registry_resource_id", ""
+                ),
+                "registry_login_server": (registry_binding or {}).get(
+                    "login_server", ""
+                ),
+                "registry_image_repository": (registry_binding or {}).get(
+                    "image_repository", ""
+                ),
             },
         )
         definition = self._configs.get_resolved_definition(config.id)

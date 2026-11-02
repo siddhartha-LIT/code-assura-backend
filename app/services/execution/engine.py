@@ -1,6 +1,7 @@
 import asyncio
+import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 from app.core.exceptions import (
     ConflictError,
     EntityNotFoundError,
+    OperationNotReadyError,
     UnsupportedOperationError,
 )
 from app.domain.common.errors import DomainValidationError
@@ -54,6 +56,10 @@ OutputCheckpoint = Callable[
     [EntityId, EntityId, EntityId, tuple[PendingStepLogEntry, ...]],
     tuple[StepLogEntry, ...],
 ]
+SecurityReportSink = Callable[
+    [PipelineRun, str, Path, CommandExecutionResult], None
+]
+logger = logging.getLogger(__name__)
 
 
 # Executes only the dependencies and operations present in resolved topology.
@@ -72,6 +78,7 @@ class PipelineExecutionEngine:
         log_batch_max_bytes: int = 262_144,
         step_log_max_bytes: int = 10_485_760,
         log_preview_max_bytes: int = 262_144,
+        security_report_sink: SecurityReportSink | None = None,
     ) -> None:
         self._executor = executor
         self._workspaces = workspaces
@@ -82,6 +89,7 @@ class PipelineExecutionEngine:
         self._log_batch_max_bytes = log_batch_max_bytes
         self._step_log_max_bytes = step_log_max_bytes
         self._log_preview_max_bytes = log_preview_max_bytes
+        self._security_report_sink = security_report_sink
 
     async def execute(
         self,
@@ -103,7 +111,11 @@ class PipelineExecutionEngine:
                 run, workspace, checkpoint, output_checkpoint
             )
 
-        remaining = {stage.stage_id for stage in run.resolved_definition.stages}
+        remaining = {
+            stage.stage_id
+            for stage in run.resolved_definition.stages
+            if run.stage(stage.stage_id).status not in SUCCESSFUL_TERMINAL_STATUSES
+        }
         while remaining:
             # Resolve dependency-ready stages from the user-defined DAG.
             # Stage names are never interpreted by the execution engine.
@@ -142,12 +154,38 @@ class PipelineExecutionEngine:
         checkpoint: Callable[[PipelineRun], None] | None,
         output_checkpoint: OutputCheckpoint | None,
     ) -> PipelineRun:
-        remaining = {group.group_id for group in run.resolved_definition.groups}
-        eligible: set[str] = set()
+        validation_only = run.trigger_type == "MANUAL_VALIDATION"
+        selected_groups = tuple(
+            group
+            for group in run.resolved_definition.groups
+            if not validation_only
+            or group.group_id.casefold() not in {"package", "dev", "dev_gate"}
+        )
+        if validation_only:
+            for group in run.resolved_definition.groups:
+                if group in selected_groups:
+                    continue
+                for stage in group.stages:
+                    for step in stage.steps:
+                        run = record_step_skipped(run, stage.stage_id, step.step_id)
+            self._checkpoint(run, checkpoint)
+        eligible = {
+            group.group_id
+            for group in selected_groups
+            if all(
+                run.stage(stage.stage_id).status in SUCCESSFUL_TERMINAL_STATUSES
+                for stage in group.stages
+            )
+        }
+        remaining = {
+            group.group_id
+            for group in selected_groups
+            if group.group_id not in eligible
+        }
         while remaining:
             ready = [
                 group
-                for group in run.resolved_definition.groups
+                for group in selected_groups
                 if group.group_id in remaining
                 and all(dependency in eligible for dependency in group.depends_on)
             ]
@@ -183,7 +221,11 @@ class PipelineExecutionEngine:
         checkpoint: Callable[[PipelineRun], None] | None,
         output_checkpoint: OutputCheckpoint | None,
     ) -> tuple[PipelineRun, bool]:
-        stage_remaining = {stage.stage_id for stage in group.stages}
+        stage_remaining = {
+            stage.stage_id
+            for stage in group.stages
+            if run.stage(stage.stage_id).status not in SUCCESSFUL_TERMINAL_STATUSES
+        }
         while stage_remaining:
             stage_ready = [
                 stage
@@ -364,6 +406,17 @@ class PipelineExecutionEngine:
                     )
                     for index, entry in enumerate(entries, start=1)
                 )
+            for entry in persisted:
+                logger.info(
+                    "%s",
+                    entry.content.rstrip("\r\n"),
+                    extra={
+                        "pipeline_id": run.pipeline_id,
+                        "run_id": run.id,
+                        "step_id": definition.step_id,
+                        "stream": entry.stream,
+                    },
+                )
             changes: dict[str, object] = {}
             for stream in ("stdout", "stderr"):
                 value = getattr(live_step, stream)
@@ -421,9 +474,21 @@ class PipelineExecutionEngine:
                     )
                 else:
                     if isinstance(operation, ContainerCommand):
-                        result = await self._executor.execute(
-                            operation, workspace, on_output, definition.step_id
+                        execute_for_run = getattr(
+                            self._executor, "execute_for_run", None
                         )
+                        if execute_for_run is not None:
+                            result = await execute_for_run(
+                                operation,
+                                run,
+                                workspace,
+                                on_output,
+                                definition.step_id,
+                            )
+                        else:
+                            result = await self._executor.execute(
+                                operation, workspace, on_output, definition.step_id
+                            )
                     else:
                         result = await self._executor.execute(
                             operation, workspace, on_output
@@ -439,6 +504,15 @@ class PipelineExecutionEngine:
         write_diagnostic_report(definition.step_id, result, workspace)
         if isinstance(definition.operation, ContainerCommand):
             result = apply_security_policy(definition.step_id, result, workspace)
+        if self._security_report_sink is not None:
+            try:
+                self._security_report_sink(run, definition.step_id, workspace, result)
+            except Exception:
+                logger.exception(
+                    "security finding ingestion failed for run %s step %s",
+                    run.id,
+                    definition.step_id,
+                )
         log_buffer.flush_redaction()
         log_buffer.flush()
         live_step = next(
@@ -534,9 +608,15 @@ class PipelineExecutionEngine:
 
     @staticmethod
     def _condition_matches(definition: StepDefinition, workspace: Path) -> bool:
-        required = all((workspace / path).is_file() for path in definition.if_files_all)
+        base = workspace
+        if (
+            isinstance(definition.operation, ContainerCommand)
+            and definition.operation.working_directory
+        ):
+            base = workspace / definition.operation.working_directory
+        required = all((base / path).is_file() for path in definition.if_files_all)
         absent = all(
-            not (workspace / path).exists() for path in definition.if_files_none
+            not (base / path).exists() for path in definition.if_files_none
         )
         return required and absent
 
@@ -712,12 +792,14 @@ class PipelineExecutionService:
         max_concurrent_runs: int = 4,
         workspaces: RunWorkspacePort | None = None,
         cleanup_after_run: bool = False,
+        runtime_cleanup: Callable[[EntityId], Awaitable[None]] | None = None,
     ) -> None:
         self._runs = runs
         self._engine = engine
         self._capacity = asyncio.Semaphore(max_concurrent_runs)
         self._workspaces = workspaces
         self._cleanup_after_run = cleanup_after_run
+        self._runtime_cleanup = runtime_cleanup
 
     async def execute(self, run_id: EntityId) -> PipelineRun:
         return await self.execute_claimed(self.claim(run_id))
@@ -730,6 +812,16 @@ class PipelineExecutionService:
             raise ConflictError("pipeline run is already claimed or terminal")
         return run
 
+    def prepare_retry_workspace(
+        self, source_run_id: EntityId, retry_run_id: EntityId
+    ) -> None:
+        if self._workspaces is None or not self._workspaces.clone(
+            source_run_id, retry_run_id
+        ):
+            raise OperationNotReadyError(
+                "source workspace is unavailable; start a new full pipeline run"
+            )
+
     async def execute_claimed(self, run: PipelineRun) -> PipelineRun:
         try:
             async with self._capacity:
@@ -741,5 +833,8 @@ class PipelineExecutionService:
                 self._runs.replace(executed)
                 return executed
         finally:
-            if self._cleanup_after_run and self._workspaces is not None:
-                self._workspaces.cleanup(run.id)
+            if self._cleanup_after_run:
+                if self._runtime_cleanup is not None:
+                    await self._runtime_cleanup(run.id)
+                if self._workspaces is not None:
+                    self._workspaces.cleanup(run.id)

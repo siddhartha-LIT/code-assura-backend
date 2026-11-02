@@ -73,28 +73,32 @@ class SqlExecutionQueueStore:
             ).one_or_none()
             if ownership is None:
                 raise EntityNotFoundError("pipeline run", job.run_id)
-            session.add(
-                ExecutionJobModel(
-                    id=job.id,
-                    organization_id=job.organization_id,
-                    project_id=ownership.project_id,
-                    pipeline_id=ownership.pipeline_id,
-                    run_id=str(job.run_id),
-                    status=job.status.value,
-                    attempt=job.attempt,
-                    max_attempts=job.max_attempts,
-                    available_at=job.available_at,
-                    lease_owner=None,
-                    lease_expires_at=None,
-                    heartbeat_at=None,
-                    cancellation_requested_at=None,
-                    last_error=None,
-                    created_at=job.created_at,
-                    updated_at=job.updated_at,
-                )
-            )
-            self._event(session, job, "queued")
             try:
+                session.add(
+                    ExecutionJobModel(
+                        id=job.id,
+                        organization_id=job.organization_id,
+                        project_id=ownership.project_id,
+                        pipeline_id=ownership.pipeline_id,
+                        run_id=str(job.run_id),
+                        status=job.status.value,
+                        attempt=job.attempt,
+                        max_attempts=job.max_attempts,
+                        available_at=job.available_at,
+                        lease_owner=None,
+                        lease_expires_at=None,
+                        heartbeat_at=None,
+                        cancellation_requested_at=None,
+                        last_error=None,
+                        created_at=job.created_at,
+                        updated_at=job.updated_at,
+                    )
+                )
+                # The event FK targets the job's composite tenant key. These
+                # models intentionally have no ORM relationship, so make the
+                # parent ordering explicit while keeping both writes atomic.
+                session.flush()
+                self._event(session, job, "queued")
                 session.commit()
             except IntegrityError:
                 session.rollback()

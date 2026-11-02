@@ -29,7 +29,7 @@ _ANY_INTERPOLATION = re.compile(r"\$\{[^}]+\}")
 # Bump when resolver semantics can change the persisted resolved definition.
 # It is part of publish_yaml's immutable content identity so old definitions
 # are never reused after a resolver behavior change.
-PIPELINE_YAML_RESOLVER_VERSION = "6"
+PIPELINE_YAML_RESOLVER_VERSION = "7"
 
 _SCANNER_DEFAULTS: dict[str, str] = {
     "scanner_exclude_csv": (".sdlc,.venv,venv,.git,node_modules,alembic,docs,scripts"),
@@ -179,8 +179,12 @@ class PipelineYamlResolver:
                     self._interpolate_text(item, f"{location}.run[{index}]")
                     for index, item in enumerate(run)
                 ),
-                working_directory=self._optional_text(
-                    data.get("working_directory"), f"{location}.working_directory"
+                working_directory=(
+                    self._interpolate_text(
+                        data["working_directory"], f"{location}.working_directory"
+                    )
+                    if data.get("working_directory") is not None
+                    else None
                 ),
                 timeout_seconds=self._timeout(data.get("timeout_seconds"), location),
                 mount_docker_socket=self._boolean(
@@ -295,6 +299,15 @@ class PipelineYamlResolver:
         return value
 
     def _config_value(self, key: str, location: str) -> Any:
+        optional_snapshot_values = {
+            "registry_azure_connection_id",
+            "registry_subscription_id",
+            "registry_resource_id",
+            "registry_login_server",
+            "registry_image_repository",
+        }
+        if key in optional_snapshot_values and key not in self._config_values:
+            return ""
         if key not in self._config_values:
             raise DomainValidationError(
                 f"{location} references unknown configuration value config.{key}"

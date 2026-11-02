@@ -17,6 +17,8 @@ x-backend-env: &backend-env
   CLICKHOUSE_DB: ${CLICKHOUSE_DB:-devsecops_olap}
 
   CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set encryption key in .env}
+  AZURE_SERVICE_PRINCIPAL_CLIENT_ID: ${AZURE_SERVICE_PRINCIPAL_CLIENT_ID:-}
+  AZURE_CLIENT_SECRET_FILE: /run/secrets/azure_client_secret
 
 services:
 
@@ -73,6 +75,10 @@ services:
 
     command: ["alembic", "upgrade", "head"]
 
+    # Explicit only: docker compose --profile manual-migration run --rm migrate.
+    # Starting or rebuilding the API must never migrate the live database.
+    profiles: ["manual-migration"]
+
     env_file:
       - .env
 
@@ -92,13 +98,25 @@ services:
 
     environment: *backend-env
 
+    secrets:
+      - azure_client_secret
+
     ports:
       - "8000:8000"
 
+    volumes:
+      # The native LOCAL_DOCKER worker writes approved reports here. The API
+      # only needs read access to list and serve those immutable run outputs.
+      - ./.pipeline-workspaces:/app/.pipeline-workspaces:ro
+
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      oltp-db:
+        condition: service_healthy
 
 volumes:
   oltp_data:
   olap_data:
+
+secrets:
+  azure_client_secret:
+    file: ./secrets/azure_client_secret

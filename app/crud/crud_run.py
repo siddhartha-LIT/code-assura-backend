@@ -375,6 +375,22 @@ class SqlPipelineRunRepository:
                         step_row.stderr = step.stderr
             session.commit()
 
+    def normalize_release_eligible_status(self, run: PipelineRun) -> None:
+        """Persist the narrowly validated FAILED-to-PASSED release transition."""
+        with self._session_factory() as session:
+            run_row = session.get(PipelineRunModel, str(run.id))
+            if run_row is None:
+                raise EntityNotFoundError("pipeline run", run.id)
+            if run_row.status == ExecutionStatus.PASSED.value:
+                return
+            if (
+                run_row.status != ExecutionStatus.FAILED.value
+                or run.status is not ExecutionStatus.PASSED
+            ):
+                raise ConflictError("invalid release status normalization")
+            run_row.status = ExecutionStatus.PASSED.value
+            session.commit()
+
     def append_step_log_entries(
         self,
         run_id: EntityId,

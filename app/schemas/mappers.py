@@ -326,6 +326,15 @@ def pipeline_run_summary(run: PipelineRun) -> PipelineRunSummaryResponse:
         source_branch=run.source_branch,
         repository_id=run.repository_id,
         trigger_type=run.trigger_type,
+        run_mode=(
+            "validation_only"
+            if run.trigger_type == "MANUAL_VALIDATION"
+            else "full_ci"
+            if run.trigger_type == "MANUAL"
+            else "full_cicd"
+            if run.trigger_type == "MANUAL_CICD"
+            else None
+        ),
         triggered_by=run.triggered_by,
         commit_author=run.commit_author,
         commit_message=run.commit_message,

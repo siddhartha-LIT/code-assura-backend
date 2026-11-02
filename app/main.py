@@ -14,6 +14,7 @@ from app.core.container import (
     build_production_container,
 )
 from app.core.exceptions import register_exception_handlers
+from app.core.observability import instrument_fastapi
 
 
 def create_app(container: ApplicationContainer | None = None) -> FastAPI:
@@ -145,5 +146,7 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
             finally:
                 SessionLocal.remove()
                 REQUEST_SESSION_SCOPE.reset(scope_token)
+
+    instrument_fastapi(application)
 
     return application

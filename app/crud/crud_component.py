@@ -58,6 +58,41 @@ class SqlPipelineComponentRepository:
         )
         self._session.commit()
 
+    def save_current(self, component: PipelineComponent) -> PipelineComponent:
+        # Serialize configuration edits per pipeline without requiring a schema
+        # migration. The current component keeps its stable ID and bindings.
+        self._session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:pipeline_id))"),
+            {"pipeline_id": str(component.pipeline_id)},
+        )
+        row = self._session.scalar(
+            select(PipelineComponentModel)
+            .where(PipelineComponentModel.pipeline_id == str(component.pipeline_id))
+            .order_by(
+                PipelineComponentModel.created_at.desc(),
+                PipelineComponentModel.id.desc(),
+            )
+            .limit(1)
+        )
+        if row is None:
+            row = PipelineComponentModel(
+                id=str(component.id),
+                pipeline_id=str(component.pipeline_id),
+                created_at=component.created_at,
+            )
+            self._session.add(row)
+        row.component = component.component
+        row.language = component.language
+        row.framework = component.framework
+        row.artifact_type = component.artifact_type
+        row.database = component.database
+        row.migration_tool = component.migration_tool
+        row.language_version = component.language_version
+        row.dockerfile_directory = component.dockerfile_directory
+        self._session.commit()
+        self._session.refresh(row)
+        return _to_domain(row)
+
     def list_by_pipeline(
         self, pipeline_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[PipelineComponent, ...], int]:

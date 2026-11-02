@@ -120,3 +120,30 @@ class ExecutionEventModel(Base):
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+
+
+class RunnerRegistrationModel(Base):
+    __tablename__ = "runner_registrations"
+    __table_args__ = (
+        CheckConstraint(
+            "provider IN ('LOCAL_DOCKER','AZURE')",
+            name="ck_runner_registrations_provider",
+        ),
+        UniqueConstraint(
+            "organization_id", "provider", name="uq_runner_registrations_org_provider"
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey(OrganizationModel.id, ondelete="CASCADE"), nullable=False
+    )
+    worker_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    capabilities: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    blockers: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

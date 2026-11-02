@@ -6,6 +6,14 @@ from app.domain.common.errors import DomainValidationError
 
 _REFERENCE = re.compile(r"\$\{workspace_env\.([A-Z][A-Z0-9_]*)\}")
 _NAME = re.compile(r"[A-Z][A-Z0-9_]*")
+_PLATFORM_SECRET_NAMES = frozenset(
+    {
+        "POSTGRES_PASSWORD",
+        "CREDENTIAL_ENCRYPTION_KEY",
+        "OIDC_CLIENT_SECRET",
+        "LOCAL_DOCKER_WORKER_TOKEN",
+    }
+)
 
 
 def resolve_environment(
@@ -23,6 +31,10 @@ def resolve_environment(
             resolved[name] = configured_value
             continue
         source_name = match.group(1)
+        if source_name in _PLATFORM_SECRET_NAMES:
+            raise DomainValidationError(
+                f"platform credential is not available to workloads: {source_name}"
+            )
         if source_name not in contract:
             raise DomainValidationError(
                 f"runtime environment variable is not declared by .env.example: "

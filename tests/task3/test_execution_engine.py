@@ -19,6 +19,7 @@ from app.domain.pipelines.definitions import (
     StageDefinition,
     StepDefinition,
 )
+from app.domain.runs.orchestration import record_step_skipped
 from app.domain.runs.status import ExecutionStatus
 from app.schemas.mappers import _step_run
 from app.services.execution import LocalProcessExecutor, LocalRunWorkspace
@@ -420,6 +421,17 @@ def test_strict_image_build_failure_blocks_package_and_dev(tmp_path) -> None:
         result.stage(step_id).steps[0].status is ExecutionStatus.BLOCKED
         for step_id in step_ids[1:]
     )
+
+
+def test_grouped_retry_skips_upstream_then_runs_each_following_stage(tmp_path) -> None:
+    run, step_ids = _delivery_run()
+    run = record_step_skipped(run, step_ids[0], step_ids[0])
+    executor = RecordingExecutor()
+
+    result = run_engine(run, executor, tmp_path)
+
+    assert result.status is ExecutionStatus.PASSED
+    assert executor.calls == list(step_ids[1:])
 
 
 def test_tolerated_package_and_dev_failures_remain_failed_and_all_execute(

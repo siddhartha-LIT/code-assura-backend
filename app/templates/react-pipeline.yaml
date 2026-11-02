@@ -1,0 +1,339 @@
+version: 1
+groups:
+  - name: source
+    display_name: SOURCE
+    stages:
+      - name: source_metadata
+        display_name: Source Metadata
+        steps:
+          - name: record_source_metadata
+            display_name: Record Source Metadata
+            image: busybox:1.37
+            run: [printf, "repository=%s\nbranch=%s\ncommit=%s\ntrigger=%s\ntriggered_by=%s\ncommit_author=%s\ncommit_message=%s\ncommit_timestamp=%s\n", "${run.repository}", "${run.branch}", "${run.commit_sha}", "${run.trigger_type}", "${run.triggered_by}", "${run.commit_author}", "${run.commit_message}", "${run.commit_timestamp}"]
+      - name: repository_connection
+        display_name: Repository Connection
+        steps:
+          - name: confirm_repository_access
+            display_name: Confirm Repository Access
+            image: busybox:1.37
+            run: [printf, "Repository access and exact commit resolution succeeded for %s\n", "${run.repository}"]
+      - name: source_checkout
+        display_name: Source Checkout
+        steps:
+          - name: checkout_source
+            display_name: Checkout Exact Source SHA
+            uses: source.checkout@1
+      - name: trigger_identification
+        display_name: Trigger Identification
+        steps:
+          - name: identify_trigger
+            display_name: Identify Trigger
+            image: busybox:1.37
+            run: [printf, "Trigger type: %s; pull request: %s\n", "${run.trigger_type}", "${run.pull_request_number}"]
+
+  - name: validate
+    display_name: VALIDATE
+    depends_on: [source]
+    stages:
+      - name: workload_profile_validation
+        display_name: Workload Profile Validation
+        steps:
+          - name: validate_react_workload
+            display_name: Validate React Workload
+            image: "node:${config.runtime_version}-bookworm-slim"
+            run: [node, --version]
+      - name: runtime_framework_detection
+        display_name: Runtime / Framework Detection
+        steps:
+          - name: validate_node_runtime
+            display_name: Validate Configured Node.js Runtime
+            image: "node:${config.runtime_version}-bookworm-slim"
+            run: [node, --version]
+      - name: dependency_file_validation
+        display_name: Dependency File Validation
+        steps:
+          - name: package_manifest_detected
+            display_name: package.json Detected
+            image: busybox:1.37
+            run: [test, -f, package.json]
+            working_directory: "${config.dockerfile_directory}"
+          - name: npm_lockfile_detected
+            display_name: package-lock.json Detected
+            image: busybox:1.37
+            run: [test, -f, package-lock.json]
+            working_directory: "${config.dockerfile_directory}"
+      - name: dockerfile_validation
+        display_name: Dockerfile Validation
+        steps:
+          - name: validate_application_dockerfile
+            display_name: Validate Configured Application Dockerfile
+            image: busybox:1.37
+            run: [test, -f, "${config.dockerfile_path}"]
+
+  - name: build
+    display_name: BUILD
+    depends_on: [validate]
+    stages:
+      - name: runtime_setup
+        display_name: Runtime Setup
+        steps:
+          - name: configure_node_runtime
+            display_name: Configure Node.js Runtime
+            image: "node:${config.runtime_version}-bookworm-slim"
+            run: [npm, --version]
+            working_directory: "${config.dockerfile_directory}"
+      - name: dependency_installation
+        display_name: Dependency Installation
+        steps:
+          - name: npm_clean_install
+            display_name: Install Locked npm Dependencies
+            image: "node:${config.runtime_version}-bookworm-slim"
+            run: [npm, ci, --no-audit, --no-fund]
+            working_directory: "${config.dockerfile_directory}"
+            timeout_seconds: 1800
+      - name: production_build
+        display_name: Production Build
+        steps:
+          - name: build_react_application
+            display_name: Build React Application
+            image: "node:${config.runtime_version}-bookworm-slim"
+            run: [npm, run, build]
+            working_directory: "${config.dockerfile_directory}"
+            timeout_seconds: 900
+
+  - name: test
+    display_name: TEST
+    depends_on: [build]
+    stages:
+      - name: eslint
+        display_name: ESLint
+        steps:
+          - name: eslint_check
+            display_name: ESLint Check
+            image: "node:${config.runtime_version}-bookworm-slim"
+            run: [npm, exec, --no, --, eslint, .]
+            working_directory: "${config.dockerfile_directory}"
+            continue_on_error: true
+      - name: typescript_type_check
+        display_name: TypeScript Type Check
+        steps:
+          - name: typescript_check
+            display_name: TypeScript Compiler Check
+            image: "node:${config.runtime_version}-bookworm-slim"
+            run: [npm, exec, --no, --, tsc, --noEmit]
+            working_directory: "${config.dockerfile_directory}"
+            continue_on_error: true
+      - name: unit_tests_coverage
+        display_name: Unit Tests & Coverage
+        steps:
+          - name: npm_test_coverage
+            display_name: npm Tests with Coverage
+            image: "node:${config.runtime_version}-bookworm-slim"
+            run: [npm, test, --, --coverage]
+            working_directory: "${config.dockerfile_directory}"
+            environment:
+              CI: "true"
+            timeout_seconds: 900
+            continue_on_error: true
+
+  - name: security
+    display_name: SECURITY
+    depends_on: [test]
+    stages:
+      - name: gitleaks_secret_scan
+        display_name: Gitleaks Secret Scan
+        steps:
+          - name: gitleaks
+            display_name: Gitleaks
+            image: zricethezav/gitleaks:v8.24.2
+            run: [detect, --source, "${config.docker_build_context}", --redact, --report-format, json, --report-path, /workspace/.sdlc/gitleaks.json, --no-banner]
+            working_directory: "${config.dockerfile_directory}"
+            environment:
+              GIT_CONFIG_COUNT: "1"
+              GIT_CONFIG_KEY_0: safe.directory
+              GIT_CONFIG_VALUE_0: /workspace
+            continue_on_error: true
+      - name: semgrep_sast
+        display_name: Semgrep SAST
+        steps:
+          - name: semgrep
+            display_name: Semgrep
+            image: semgrep/semgrep:1.90.0
+            run: [semgrep, scan, --config, auto, --exclude, .sdlc, --exclude, .venv, --exclude, venv, --exclude, node_modules, --json-output, /workspace/.sdlc/semgrep.json, "${config.docker_build_context}"]
+            working_directory: "${config.dockerfile_directory}"
+            timeout_seconds: 900
+            continue_on_error: true
+      - name: npm_audit_dependency_scan
+        display_name: npm audit Dependency Scan
+        steps:
+          - name: npm_audit
+            display_name: npm audit
+            image: "node:${config.runtime_version}-bookworm-slim"
+            run: [npm, audit, --json]
+            working_directory: "${config.dockerfile_directory}"
+            continue_on_error: true
+      - name: trivy_repository_scan
+        display_name: Trivy Repository Scan
+        steps:
+          - name: trivy_repository
+            display_name: Trivy Repository
+            image: aquasec/trivy:0.58.2
+            run: [fs, --cache-dir, /workspace/.sdlc/cache/trivy, --exit-code, "0", --severity, "${config.trivy_severity}", --scanners, vuln, --detection-priority, comprehensive, --list-all-pkgs, --skip-dirs, /workspace/.sdlc, --skip-dirs, /workspace/node_modules, --format, json, --output, /workspace/.sdlc/trivy-repository.json, "${config.docker_build_context}"]
+            working_directory: "${config.dockerfile_directory}"
+            timeout_seconds: 900
+            continue_on_error: true
+
+  - name: package
+    display_name: PACKAGE
+    depends_on: [security]
+    stages:
+      - name: build_docker_image
+        display_name: Build Docker Image
+        steps:
+          - name: build_application_image
+            display_name: Build Application Dockerfile
+            uses: container.build@1
+            with:
+              directory: "${config.dockerfile_directory}"
+              context: "${config.docker_build_context}"
+              dockerfile: "${config.dockerfile_path}"
+              azure_connection_id: "${config.registry_azure_connection_id}"
+              subscription_id: "${config.registry_subscription_id}"
+              registry_resource_id: "${config.registry_resource_id}"
+              login_server: "${config.registry_login_server}"
+              image_repository: "${config.registry_image_repository}"
+            continue_on_error: false
+      - name: trivy_image_vulnerability_scan
+        display_name: Trivy Image Vulnerability Scan
+        steps:
+          - name: trivy_built_image
+            display_name: Scan Actual Built Image
+            image: aquasec/trivy:0.58.2
+            run: [image, --cache-dir, /workspace/.sdlc/cache/trivy, --exit-code, "0", --severity, "${config.trivy_severity}", --scanners, vuln, --detection-priority, comprehensive, --list-all-pkgs, --format, json, --output, /workspace/.sdlc/trivy-image.json, "${outputs.image_reference}"]
+            mount_docker_socket: true
+            timeout_seconds: 900
+            continue_on_error: true
+      - name: generate_image_metadata
+        display_name: Generate Image Metadata
+        steps:
+          - name: record_image_metadata
+            display_name: Record Image Metadata
+            image: busybox:1.37
+            run: [printf, "run_id=%s\npipeline=%s\nrepository=%s\ncommit_sha=%s\nimage=%s\n", "${run.id}", "${run.pipeline_id}", "${run.repository}", "${run.commit_sha}", "${outputs.image_reference}"]
+      - name: push_image_acr
+        display_name: Push Image to ACR
+        steps:
+          - name: publish_image
+            display_name: Publish Image
+            uses: registry.publish@1
+            with:
+              azure_connection_id: "${config.registry_azure_connection_id}"
+              subscription_id: "${config.registry_subscription_id}"
+              registry_resource_id: "${config.registry_resource_id}"
+              login_server: "${config.registry_login_server}"
+              image_repository: "${config.registry_image_repository}"
+            continue_on_error: false
+      - name: capture_immutable_image_digest
+        display_name: Capture Immutable Image Digest
+        steps:
+          - name: record_image_digest
+            display_name: Record Immutable Digest
+            uses: registry.publish@1
+            with:
+              operation: digest
+              azure_connection_id: "${config.registry_azure_connection_id}"
+              subscription_id: "${config.registry_subscription_id}"
+              registry_resource_id: "${config.registry_resource_id}"
+              login_server: "${config.registry_login_server}"
+              image_repository: "${config.registry_image_repository}"
+            continue_on_error: false
+
+  - name: dev
+    display_name: DEV
+    depends_on: [package]
+    stages:
+      - name: deployment_precheck
+        display_name: Deployment Precheck
+        steps:
+          - name: precheck_dev_deployment
+            display_name: Validate DEV Deployment
+            uses: azure.container-app.deploy@1
+            with: {operation: precheck}
+            continue_on_error: false
+      - name: migration_precheck
+        display_name: Migration Precheck
+        steps:
+          - name: precheck_dev_migration
+            display_name: Validate Migration Job
+            uses: azure.container-app.deploy@1
+            with: {operation: migration_precheck}
+            continue_on_error: false
+      - name: run_migration_job
+        display_name: Run Migration Job
+        steps:
+          - name: run_dev_migration
+            display_name: Execute Approved ACA Job
+            uses: azure.container-app.deploy@1
+            with: {operation: migration_run}
+            continue_on_error: false
+      - name: migration_verification
+        display_name: Verify Migration
+        steps:
+          - name: verify_dev_migration
+            display_name: Verify Migration Result
+            uses: azure.container-app.deploy@1
+            with: {operation: migration_verify}
+            continue_on_error: false
+      - name: deploy_application
+        display_name: Deploy Immutable Image
+        steps:
+          - name: deploy_immutable_image
+            display_name: Deploy Immutable ACR Image
+            uses: azure.container-app.deploy@1
+            with: {operation: deploy}
+            continue_on_error: false
+
+  - name: dev_gate
+    display_name: DEV GATE
+    depends_on: [dev]
+    stages:
+      - name: revision_verification
+        display_name: Verify ACA Revision
+        steps:
+          - name: verify_revision
+            display_name: Verify New ACA Revision
+            uses: azure.container-app.deploy@1
+            with: {operation: revision}
+            continue_on_error: false
+      - name: deployment_status_validation
+        display_name: Validate Deployment
+        steps:
+          - name: validate_deployment_status
+            display_name: Validate Running Revision
+            uses: azure.container-app.deploy@1
+            with: {operation: status}
+            continue_on_error: false
+      - name: health_check
+        display_name: Health & Smoke Tests
+        steps:
+          - name: application_health_check
+            display_name: Application Health Endpoint
+            uses: azure.container-app.deploy@1
+            with: {operation: health}
+            continue_on_error: false
+      - name: approval_gate
+        display_name: Approval Gate
+        steps:
+          - name: verify_dev_approval
+            display_name: Verify Deployment Approval
+            uses: azure.container-app.deploy@1
+            with: {operation: approval}
+            continue_on_error: false
+      - name: promotion_readiness
+        display_name: Promotion Readiness
+        steps:
+          - name: finalize_dev_deployment
+            display_name: Finalize DEV Deployment
+            uses: azure.container-app.deploy@1
+            with: {operation: finalize}
+            continue_on_error: false

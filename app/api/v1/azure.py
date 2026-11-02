@@ -76,9 +76,7 @@ def list_azure_connections(
     offset: Offset = 0,
     limit: Limit = 25,
 ) -> PageResponse[AzureConnectionResponse]:
-    items, total = _service(container).list(
-        principal.organization_id, offset, limit
-    )
+    items, total = _service(container).list(principal.organization_id, offset, limit)
     return PageResponse(
         items=[AzureConnectionResponse.model_validate(item) for item in items],
         offset=offset,
@@ -114,9 +112,7 @@ def get_azure_connection(
     principal: AzureReader,
     container: Container,
 ) -> AzureConnectionResponse:
-    connection = _service(container).get(
-        principal.organization_id, connection_id
-    )
+    connection = _service(container).get(principal.organization_id, connection_id)
     return AzureConnectionResponse.model_validate(connection)
 
 
@@ -160,15 +156,12 @@ def validate_azure_connection(
     principal: AzureManager,
     container: Container,
 ) -> AzureValidationResponse:
-    result = _service(container).validate(
-        principal.organization_id, connection_id
-    )
+    result = _service(container).validate(principal.organization_id, connection_id)
     return AzureValidationResponse(
         connection=AzureConnectionResponse.model_validate(result.connection),
         valid=result.valid,
         subscriptions=[
-            AzureResourceResponse.model_validate(item)
-            for item in result.subscriptions
+            AzureResourceResponse.model_validate(item) for item in result.subscriptions
         ],
     )
 
@@ -191,17 +184,13 @@ def list_azure_subscriptions(
 
 
 def _resources(
-    operation: Callable[
-        [UUID, UUID, str], tuple
-    ],
+    operation: Callable[[UUID, UUID, str], tuple],
     principal: AuthenticatedPrincipal,
     connection_id: UUID,
     subscription_id: str,
 ) -> list[AzureResourceResponse]:
     resources = _azure_call(
-        lambda: operation(
-            principal.organization_id, connection_id, subscription_id
-        )
+        lambda: operation(principal.organization_id, connection_id, subscription_id)
     )
     return [AzureResourceResponse.model_validate(item) for item in resources]
 
@@ -272,6 +261,42 @@ def list_azure_container_app_environments(
 ) -> list[AzureResourceResponse]:
     return _resources(
         _service(container).container_app_environments,
+        principal,
+        connection_id,
+        subscription_id,
+    )
+
+
+@router.get(
+    "/connections/{connection_id}/container-app-jobs",
+    response_model=list[AzureResourceResponse],
+)
+def list_azure_container_app_jobs(
+    connection_id: UUID,
+    subscription_id: SubscriptionId,
+    principal: AzureReader,
+    container: Container,
+) -> list[AzureResourceResponse]:
+    return _resources(
+        _service(container).container_app_jobs,
+        principal,
+        connection_id,
+        subscription_id,
+    )
+
+
+@router.get(
+    "/connections/{connection_id}/managed-identities",
+    response_model=list[AzureResourceResponse],
+)
+def list_azure_managed_identities(
+    connection_id: UUID,
+    subscription_id: SubscriptionId,
+    principal: AzureReader,
+    container: Container,
+) -> list[AzureResourceResponse]:
+    return _resources(
+        _service(container).managed_identities,
         principal,
         connection_id,
         subscription_id,

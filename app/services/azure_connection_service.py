@@ -65,9 +65,7 @@ class AzureConnectionService:
         return connection
 
     def get(self, organization_id: UUID, connection_id: UUID) -> AzureConnection:
-        connection = self._store.get_for_organization(
-            connection_id, organization_id
-        )
+        connection = self._store.get_for_organization(connection_id, organization_id)
         if connection is None:
             raise EntityNotFoundError("Azure connection", connection_id)
         return connection
@@ -174,13 +172,34 @@ class AzureConnectionService:
     ) -> tuple[AzureResource, ...]:
         connection = self._connected(organization_id, connection_id)
         self._require_subscription(connection, subscription_id)
-        return self._provider.container_app_environments(
-            connection, subscription_id
-        )
+        return self._provider.container_app_environments(connection, subscription_id)
 
-    def _connected(
-        self, organization_id: UUID, connection_id: UUID
+    def container_app_jobs(
+        self, organization_id: UUID, connection_id: UUID, subscription_id: str
+    ) -> tuple[AzureResource, ...]:
+        connection = self._connected(organization_id, connection_id)
+        self._require_subscription(connection, subscription_id)
+        return self._provider.container_app_jobs(connection, subscription_id)
+
+    def managed_identities(
+        self, organization_id: UUID, connection_id: UUID, subscription_id: str
+    ) -> tuple[AzureResource, ...]:
+        connection = self._connected(organization_id, connection_id)
+        self._require_subscription(connection, subscription_id)
+        return self._provider.managed_identities(connection, subscription_id)
+
+    def authorize_resource_operation(
+        self,
+        organization_id: UUID,
+        connection_id: UUID,
+        subscription_id: str,
     ) -> AzureConnection:
+        """Return a connected tenant-owned connection for an ARM operation."""
+        connection = self._connected(organization_id, connection_id)
+        self._require_subscription(connection, subscription_id)
+        return connection
+
+    def _connected(self, organization_id: UUID, connection_id: UUID) -> AzureConnection:
         connection = self.get(organization_id, connection_id)
         if connection.status is not AzureConnectionStatus.CONNECTED:
             raise OperationNotReadyError(

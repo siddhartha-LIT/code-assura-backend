@@ -10,7 +10,7 @@ from app.core.exceptions import (
     OperationNotReadyError,
 )
 from app.domain.releases import Release, ReleaseArtifact, ReleaseArtifactKind
-from app.domain.runs.status import ExecutionStatus
+from app.services.release_eligibility import is_release_eligible_run
 
 _IMAGE_REFERENCE = re.compile(r"(?P<name>[^\s@]+)@sha256:(?P<digest>[0-9a-f]{64})")
 
@@ -93,9 +93,10 @@ class ReleaseService:
                     "idempotency key was used for another release request"
                 )
             return existing
-        if run.status is not ExecutionStatus.PASSED:
+        if not is_release_eligible_run(run):
             raise OperationNotReadyError(
-                "only a successful CI run can create a release"
+                "only a successful CI run or a run without blocking failures can "
+                "create a release"
             )
         image_reference = run.output_values().get("image_digest", "")
         match = _IMAGE_REFERENCE.fullmatch(image_reference)
@@ -196,6 +197,66 @@ class ReleaseService:
 
     def list_by_run(self, organization_id: UUID, run_id: UUID):
         return self._store.list_by_run(organization_id, run_id)
+
+    def run_for_handoff(self, organization_id: UUID, run_id: UUID):
+        run = self._runs.get(run_id)
+        pipeline = self._pipelines.get(run.pipeline_id)
+        self._projects.get_for_organization(pipeline.project_id, organization_id)
+        return run
+
+    def matching_target(self, organization_id: UUID, pipeline_id: UUID, binding):
+        """Resolve the release target matching an authoritative project binding."""
+        return next(
+            (
+                target
+                for target in self._deployments.list_targets(
+                    organization_id, pipeline_id
+                )
+                if target.azure_connection_id
+                == UUID(str(binding["azure_connection_id"]))
+                and target.subscription_id.casefold()
+                == str(binding["subscription_id"]).casefold()
+                and target.resource_group.casefold()
+                == str(binding["resource_group"]).casefold()
+                and target.acr_resource_id.casefold()
+                == str(binding["registry_resource_id"]).casefold()
+                and target.container_app_environment_resource_id.casefold()
+                == str(binding["managed_environment_resource_id"]).casefold()
+                and target.container_app_resource_id.casefold()
+                == str(binding["container_app_resource_id"]).casefold()
+            ),
+            None,
+        )
+
+    def ensure_matching_target(
+        self,
+        organization_id: UUID,
+        project_id: UUID,
+        pipeline_id: UUID,
+        user_id: UUID,
+        binding,
+    ):
+        target = self.matching_target(organization_id, pipeline_id, binding)
+        if target is not None:
+            return target
+        current = next(
+            iter(self._deployments.list_targets(organization_id, pipeline_id)), None
+        )
+        return self._deployments.save_target(
+            organization_id=organization_id,
+            project_id=project_id,
+            pipeline_id=pipeline_id,
+            created_by_user_id=user_id,
+            target_id=current.id if current else None,
+            azure_connection_id=UUID(str(binding["azure_connection_id"])),
+            subscription_id=str(binding["subscription_id"]),
+            resource_group=str(binding["resource_group"]),
+            acr_resource_id=str(binding["registry_resource_id"]),
+            container_app_environment_resource_id=str(
+                binding["managed_environment_resource_id"]
+            ),
+            container_app_resource_id=str(binding["container_app_resource_id"]),
+        )
 
     def resolve_handoff(
         self,
