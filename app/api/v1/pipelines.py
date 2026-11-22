@@ -11,7 +11,11 @@ from app.auth.dependencies import (
 )
 from app.core.container import ApplicationContainer
 from app.core.dependencies import get_container
-from app.domain.pipelines.models import Pipeline, PipelineConfigVersion
+from app.domain.pipelines.models import (
+    Pipeline,
+    PipelineConfigVersion,
+    PipelineRetentionPolicy,
+)
 from app.domain.projects.models import Project
 from app.schemas.common import PageResponse
 from app.schemas.mappers import (
@@ -25,6 +29,7 @@ from app.schemas.pipelines import (
     PipelineConfigVersionResponse,
     PipelineCreateRequest,
     PipelineDetailResponse,
+    PipelineRetentionPolicyUpdateRequest,
     PipelineSummaryResponse,
     ResolvedPipelineDefinitionResponse,
 )
@@ -83,6 +88,39 @@ def list_pipelines(
 @router.get("/pipelines/{pipeline_id}", response_model=PipelineDetailResponse)
 def get_pipeline(pipeline: AuthorizedPipeline) -> PipelineDetailResponse:
     return pipeline_detail(pipeline)
+
+
+@router.delete(
+    "/pipelines/{pipeline_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_pipeline(
+    pipeline: AuthorizedPipelineWrite,
+    container: Container,
+) -> None:
+    container.pipelines.delete(pipeline.id)
+
+
+@router.put(
+    "/pipelines/{pipeline_id}/retention-policy",
+    response_model=PipelineDetailResponse,
+)
+def update_pipeline_retention(
+    pipeline: AuthorizedPipelineWrite,
+    payload: PipelineRetentionPolicyUpdateRequest,
+    container: Container,
+) -> PipelineDetailResponse:
+    updated = container.pipelines.update_retention(
+        pipeline.id,
+        PipelineRetentionPolicy(
+            enabled=payload.enabled,
+            keep_days=payload.keep_days,
+            keep_last_runs=payload.keep_last_runs,
+            log_retention_days=payload.log_retention_days,
+            artifact_retention_days=payload.artifact_retention_days,
+        ),
+    )
+    return pipeline_detail(updated)
 
 
 @router.post(

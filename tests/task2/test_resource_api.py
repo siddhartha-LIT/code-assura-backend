@@ -66,6 +66,64 @@ def test_pipeline_create_list_detail_and_missing_parents(harness) -> None:
     assert harness.client.get(f"/api/v1/pipelines/{uuid4()}").status_code == 404
 
 
+def test_pipeline_delete_hides_pipeline_and_preserves_project(harness) -> None:
+    seeded = harness.seed_pipeline(suffix="delete")
+
+    deleted = harness.client.delete(f"/api/v1/pipelines/{seeded.pipeline_id}")
+    assert deleted.status_code == 204
+    pipeline_response = harness.client.get(
+        f"/api/v1/pipelines/{seeded.pipeline_id}"
+    )
+    assert pipeline_response.status_code == 404
+
+    page = harness.client.get(
+        f"/api/v1/projects/{seeded.project_id}/pipelines?offset=0&limit=25"
+    )
+    assert page.status_code == 200
+    assert page.json()["total"] == 0
+    project_response = harness.client.get(f"/api/v1/projects/{seeded.project_id}")
+    assert project_response.status_code == 200
+
+
+def test_pipeline_retention_policy_is_validated_and_persisted(harness) -> None:
+    seeded = harness.seed_pipeline(suffix="retention")
+    path = f"/api/v1/pipelines/{seeded.pipeline_id}/retention-policy"
+
+    updated = harness.client.put(
+        path,
+        json={
+            "enabled": True,
+            "keep_days": 60,
+            "keep_last_runs": 25,
+            "log_retention_days": 30,
+            "artifact_retention_days": 14,
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["retention_policy"] == {
+        "enabled": True,
+        "keep_days": 60,
+        "keep_last_runs": 25,
+        "log_retention_days": 30,
+        "artifact_retention_days": 14,
+        "preserve_release_evidence": True,
+    }
+    detail = harness.client.get(f"/api/v1/pipelines/{seeded.pipeline_id}")
+    assert detail.json()["retention_policy"] == updated.json()["retention_policy"]
+
+    invalid = harness.client.put(
+        path,
+        json={
+            "enabled": True,
+            "keep_days": 10,
+            "keep_last_runs": 25,
+            "log_retention_days": 30,
+            "artifact_retention_days": 5,
+        },
+    )
+    assert invalid.status_code == 422
+
+
 def test_pagination_validation_is_consistent(harness) -> None:
     for path in (
         "/api/v1/projects?offset=-1&limit=25",

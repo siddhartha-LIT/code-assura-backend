@@ -13,11 +13,40 @@ class PipelineDefinitionMode(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class PipelineRetentionPolicy:
+    enabled: bool = False
+    keep_days: int = 90
+    keep_last_runs: int = 100
+    log_retention_days: int = 30
+    artifact_retention_days: int = 14
+
+    def __post_init__(self) -> None:
+        values = {
+            "keep_days": self.keep_days,
+            "keep_last_runs": self.keep_last_runs,
+            "log_retention_days": self.log_retention_days,
+            "artifact_retention_days": self.artifact_retention_days,
+        }
+        for name, value in values.items():
+            if value < 1:
+                raise DomainValidationError(f"{name} must be at least 1")
+        if self.log_retention_days > self.keep_days:
+            raise DomainValidationError("log retention cannot exceed run retention")
+        if self.artifact_retention_days > self.keep_days:
+            raise DomainValidationError(
+                "artifact retention cannot exceed run retention"
+            )
+
+
+@dataclass(frozen=True, slots=True)
 class Pipeline:
     project_id: EntityId
     name: str
     description: str = ""
     current_config_version_id: EntityId | None = None
+    retention_policy: PipelineRetentionPolicy = field(
+        default_factory=PipelineRetentionPolicy
+    )
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     id: EntityId = field(default_factory=new_entity_id)
 

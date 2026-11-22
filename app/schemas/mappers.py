@@ -21,6 +21,7 @@ from app.schemas.pipelines import (
     GroupDefinitionResponse,
     PipelineConfigVersionResponse,
     PipelineDetailResponse,
+    PipelineRetentionPolicyResponse,
     PipelineSummaryResponse,
     ResolvedPipelineDefinitionResponse,
     StageDefinitionResponse,
@@ -67,6 +68,13 @@ def pipeline_summary(pipeline: Pipeline) -> PipelineSummaryResponse:
         name=pipeline.name,
         description=pipeline.description,
         current_config_version_id=pipeline.current_config_version_id,
+        retention_policy=PipelineRetentionPolicyResponse(
+            enabled=pipeline.retention_policy.enabled,
+            keep_days=pipeline.retention_policy.keep_days,
+            keep_last_runs=pipeline.retention_policy.keep_last_runs,
+            log_retention_days=pipeline.retention_policy.log_retention_days,
+            artifact_retention_days=pipeline.retention_policy.artifact_retention_days,
+        ),
         created_at=pipeline.created_at,
     )
 

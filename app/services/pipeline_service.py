@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from app.core.exceptions import (
     ConflictError,
     EntityNotFoundError,
@@ -5,6 +7,7 @@ from app.core.exceptions import (
 from app.domain.common.identifiers import EntityId
 from app.domain.pipelines.models import (
     Pipeline,
+    PipelineRetentionPolicy,
 )
 from app.services.ports import (
     PipelineRepositoryPort,
@@ -44,3 +47,14 @@ class PipelineService:
         if self._projects.get(project_id) is None:
             raise EntityNotFoundError("project", project_id)
         return self._pipelines.list_by_project(project_id, offset, limit)
+
+    def delete(self, pipeline_id: EntityId) -> None:
+        self.get(pipeline_id)
+        self._pipelines.delete(pipeline_id)
+
+    def update_retention(
+        self, pipeline_id: EntityId, policy: PipelineRetentionPolicy
+    ) -> Pipeline:
+        pipeline = replace(self.get(pipeline_id), retention_policy=policy)
+        self._pipelines.replace(pipeline)
+        return pipeline

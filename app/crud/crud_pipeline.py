@@ -4,6 +4,7 @@ Covers: Pipeline, PipelineConfigVersion, and ResolvedPipelineDefinition.
 """
 
 import json
+from datetime import UTC, datetime
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -22,6 +23,7 @@ from app.domain.pipelines.models import (
     Pipeline,
     PipelineConfigVersion,
     PipelineDefinitionMode,
+    PipelineRetentionPolicy,
 )
 from app.models.pipeline import (
     PipelineConfigVersionModel,
@@ -45,6 +47,13 @@ def _pipeline_to_domain(row: PipelineModel) -> Pipeline:
             if row.current_config_version_id
             else None
         ),
+        retention_policy=PipelineRetentionPolicy(
+            enabled=row.retention_enabled,
+            keep_days=row.retention_keep_days,
+            keep_last_runs=row.retention_keep_last_runs,
+            log_retention_days=row.retention_log_days,
+            artifact_retention_days=row.retention_artifact_days,
+        ),
         created_at=row.created_at,
     )
 
@@ -60,6 +69,11 @@ def _pipeline_to_row(pipeline: Pipeline) -> PipelineModel:
             if pipeline.current_config_version_id
             else None
         ),
+        retention_enabled=pipeline.retention_policy.enabled,
+        retention_keep_days=pipeline.retention_policy.keep_days,
+        retention_keep_last_runs=pipeline.retention_policy.keep_last_runs,
+        retention_log_days=pipeline.retention_policy.log_retention_days,
+        retention_artifact_days=pipeline.retention_policy.artifact_retention_days,
         created_at=pipeline.created_at,
     )
 
@@ -82,17 +96,32 @@ class SqlPipelineRepository:
                 if pipeline.current_config_version_id
                 else None
             )
+            row.retention_enabled = pipeline.retention_policy.enabled
+            row.retention_keep_days = pipeline.retention_policy.keep_days
+            row.retention_keep_last_runs = pipeline.retention_policy.keep_last_runs
+            row.retention_log_days = pipeline.retention_policy.log_retention_days
+            row.retention_artifact_days = (
+                pipeline.retention_policy.artifact_retention_days
+            )
             self._session.commit()
 
     def get(self, pipeline_id: EntityId) -> Pipeline | None:
-        row = self._session.get(PipelineModel, str(pipeline_id))
+        row = (
+            self._session.query(PipelineModel)
+            .filter(
+                PipelineModel.id == str(pipeline_id),
+                PipelineModel.deleted_at.is_(None),
+            )
+            .one_or_none()
+        )
         return _pipeline_to_domain(row) if row else None
 
     def list_by_project(
         self, project_id: EntityId, offset: int, limit: int
     ) -> tuple[tuple[Pipeline, ...], int]:
         query = self._session.query(PipelineModel).filter(
-            PipelineModel.project_id == str(project_id)
+            PipelineModel.project_id == str(project_id),
+            PipelineModel.deleted_at.is_(None),
         )
         total = query.count()
         rows = query.offset(offset).limit(limit).all()
@@ -105,10 +134,24 @@ class SqlPipelineRepository:
             .filter(
                 PipelineModel.project_id == str(project_id),
                 PipelineModel.name.ilike(normalized),
+                PipelineModel.deleted_at.is_(None),
             )
             .first()
             is not None
         )
+
+    def delete(self, pipeline_id: EntityId) -> None:
+        row = (
+            self._session.query(PipelineModel)
+            .filter(
+                PipelineModel.id == str(pipeline_id),
+                PipelineModel.deleted_at.is_(None),
+            )
+            .one_or_none()
+        )
+        if row is not None:
+            row.deleted_at = datetime.now(UTC)
+            self._session.commit()
 
 
 # ---------------------------------------------------------------------------

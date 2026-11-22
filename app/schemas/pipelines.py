@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.domain.pipelines.models import PipelineDefinitionMode
 
@@ -18,12 +18,40 @@ class PipelineCreateRequest(BaseModel):
     description: Annotated[str, StringConstraints(max_length=2000)] = ""
 
 
+class PipelineRetentionPolicyResponse(BaseModel):
+    enabled: bool
+    keep_days: int
+    keep_last_runs: int
+    log_retention_days: int
+    artifact_retention_days: int
+    preserve_release_evidence: Literal[True] = True
+
+
+class PipelineRetentionPolicyUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    keep_days: int = Field(default=90, ge=1, le=3650)
+    keep_last_runs: int = Field(default=100, ge=1, le=10000)
+    log_retention_days: int = Field(default=30, ge=1, le=3650)
+    artifact_retention_days: int = Field(default=14, ge=1, le=3650)
+
+    @model_validator(mode="after")
+    def validate_child_retention(self) -> "PipelineRetentionPolicyUpdateRequest":
+        if self.log_retention_days > self.keep_days:
+            raise ValueError("log_retention_days cannot exceed keep_days")
+        if self.artifact_retention_days > self.keep_days:
+            raise ValueError("artifact_retention_days cannot exceed keep_days")
+        return self
+
+
 class PipelineSummaryResponse(BaseModel):
     id: UUID
     project_id: UUID
     name: str
     description: str
     current_config_version_id: UUID | None
+    retention_policy: PipelineRetentionPolicyResponse
     created_at: datetime
 
 
