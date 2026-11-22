@@ -6,12 +6,18 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.auth.flow import AuthorizationRequest
 from app.auth.oidc import OidcClaims
 from app.auth.sessions import SessionRecord
-from app.auth.stores import SqlIdentityResolver, SqlSessionStore
+from app.auth.stores import (
+    SqlAuthorizationRequestStore,
+    SqlIdentityResolver,
+    SqlSessionStore,
+)
 from app.db.base import Base
 from app.models.identity import (
     AuthSessionModel,
+    OidcAuthorizationRequestModel,
     OrganizationMembershipModel,
     OrganizationModel,
     UserModel,
@@ -23,9 +29,7 @@ def _database():
         "sqlite://",
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
-        execution_options={
-            "schema_translate_map": {"identity": None, "oltp": None}
-        },
+        execution_options={"schema_translate_map": {"identity": None, "oltp": None}},
     )
     Base.metadata.create_all(
         engine,
@@ -34,6 +38,7 @@ def _database():
             UserModel.__table__,
             OrganizationMembershipModel.__table__,
             AuthSessionModel.__table__,
+            OidcAuthorizationRequestModel.__table__,
         ],
     )
     return sessionmaker(bind=engine, expire_on_commit=False)
@@ -105,5 +110,32 @@ def test_preprovisioned_identity_creates_digest_only_persistent_session() -> Non
             assert not hasattr(row, "access_token")
         await store.revoke(record.id, revoked_at=datetime.now(UTC))
         assert (await store.get_by_token_digest("a" * 64)).revoked_at is not None
+
+    asyncio.run(scenario())
+
+
+def test_authorization_state_is_restart_safe_and_atomically_single_use() -> None:
+    async def scenario() -> None:
+        factory = _database()
+        created_at = datetime.now(UTC)
+        request = AuthorizationRequest(
+            state_digest="c" * 64,
+            nonce="nonce-value",
+            code_verifier="verifier-value",
+            created_at=created_at,
+            expires_at=created_at + timedelta(minutes=10),
+        )
+        await SqlAuthorizationRequestStore(factory).put(request)
+
+        restarted_replica = SqlAuthorizationRequestStore(factory)
+        consumed = await restarted_replica.consume(request.state_digest)
+        assert consumed is not None
+        assert consumed.state_digest == request.state_digest
+        assert consumed.nonce == request.nonce
+        assert consumed.code_verifier == request.code_verifier
+        assert (
+            await SqlAuthorizationRequestStore(factory).consume(request.state_digest)
+            is None
+        )
 
     asyncio.run(scenario())

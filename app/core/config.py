@@ -87,6 +87,24 @@ class Settings(BaseSettings):
     pipeline_executor_capture_max_bytes: int = Field(
         default=262_144, ge=1024, alias="PIPELINE_EXECUTOR_CAPTURE_MAX_BYTES"
     )
+    pipeline_iac_scanning_enabled: bool = Field(
+        default=False, alias="PIPELINE_IAC_SCANNING_ENABLED"
+    )
+    pipeline_license_allow: str = Field(default="", alias="PIPELINE_LICENSE_ALLOW")
+    pipeline_license_deny: str = Field(default="", alias="PIPELINE_LICENSE_DENY")
+    pipeline_license_review: str = Field(default="", alias="PIPELINE_LICENSE_REVIEW")
+    pipeline_approved_technologies: str = Field(
+        default="", alias="PIPELINE_APPROVED_TECHNOLOGIES"
+    )
+    pipeline_cosign_enabled: bool = Field(
+        default=False, alias="PIPELINE_COSIGN_ENABLED"
+    )
+    pipeline_cosign_certificate_oidc_issuer: str = Field(
+        default="", alias="PIPELINE_COSIGN_CERTIFICATE_OIDC_ISSUER"
+    )
+    pipeline_cosign_certificate_identity: str = Field(
+        default="", alias="PIPELINE_COSIGN_CERTIFICATE_IDENTITY"
+    )
     execution_job_lease_seconds: int = Field(
         default=120, alias="EXECUTION_JOB_LEASE_SECONDS", ge=30, le=3600
     )
@@ -273,6 +291,12 @@ class Settings(BaseSettings):
     )
     performance_log_max_bytes: int = Field(
         default=262_144, alias="PERFORMANCE_LOG_MAX_BYTES", ge=4096, le=5_242_880
+    )
+    performance_evidence_max_age_seconds: int = Field(
+        default=604_800,
+        alias="PERFORMANCE_EVIDENCE_MAX_AGE_SECONDS",
+        ge=60,
+        le=31_536_000,
     )
     approval_email_tenant_id: str | None = Field(
         default=None, alias="APPROVAL_EMAIL_TENANT_ID"

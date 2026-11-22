@@ -195,6 +195,29 @@ class AuthSessionModel(Base):
     )
 
 
+class OidcAuthorizationRequestModel(Base):
+    """Short-lived, single-use OIDC state shared by all application replicas."""
+
+    __tablename__ = "oidc_authorization_requests"
+    __table_args__ = _identity_table_args(
+        CheckConstraint(
+            "expires_at > created_at",
+            name="ck_oidc_authorization_requests_expiry_after_creation",
+        ),
+        Index("ix_oidc_authorization_requests_expires", "expires_at"),
+    )
+
+    state_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    code_verifier: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
 class ServicePrincipalModel(Base):
     __tablename__ = "service_principals"
     __table_args__ = _identity_table_args(

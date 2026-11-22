@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.auth.errors import AccessDenied
@@ -15,6 +15,7 @@ from app.auth.oidc import OidcClaims
 from app.auth.sessions import SessionRecord
 from app.models.identity import (
     AuthSessionModel,
+    OidcAuthorizationRequestModel,
     OrganizationMembershipModel,
     OrganizationModel,
     UserModel,
@@ -41,6 +42,55 @@ class InMemoryAuthorizationRequestStore:
             return self._items.pop(state_digest, None)
 
 
+class SqlAuthorizationRequestStore:
+    """PostgreSQL-backed, restart-safe OIDC state with atomic consumption."""
+
+    def __init__(self, session_factory: Callable[[], Session]) -> None:
+        self._session_factory = session_factory
+
+    async def put(self, request: AuthorizationRequest) -> None:
+        with self._session_factory() as session:
+            session.execute(
+                delete(OidcAuthorizationRequestModel).where(
+                    OidcAuthorizationRequestModel.expires_at <= datetime.now(UTC)
+                )
+            )
+            session.add(
+                OidcAuthorizationRequestModel(
+                    state_digest=request.state_digest,
+                    nonce=request.nonce,
+                    code_verifier=request.code_verifier,
+                    created_at=request.created_at,
+                    expires_at=request.expires_at,
+                )
+            )
+            session.commit()
+
+    async def consume(self, state_digest: str) -> AuthorizationRequest | None:
+        with self._session_factory() as session:
+            row = session.execute(
+                delete(OidcAuthorizationRequestModel)
+                .where(OidcAuthorizationRequestModel.state_digest == state_digest)
+                .returning(
+                    OidcAuthorizationRequestModel.state_digest,
+                    OidcAuthorizationRequestModel.nonce,
+                    OidcAuthorizationRequestModel.code_verifier,
+                    OidcAuthorizationRequestModel.created_at,
+                    OidcAuthorizationRequestModel.expires_at,
+                )
+            ).one_or_none()
+            session.commit()
+            if row is None:
+                return None
+            return AuthorizationRequest(
+                state_digest=row.state_digest,
+                nonce=row.nonce,
+                code_verifier=row.code_verifier,
+                created_at=row.created_at,
+                expires_at=row.expires_at,
+            )
+
+
 class SqlIdentityResolver:
     """Resolve only pre-provisioned active users and tenant memberships."""
 
@@ -64,8 +114,7 @@ class SqlIdentityResolver:
                 select(OrganizationMembershipModel, OrganizationModel)
                 .join(
                     OrganizationModel,
-                    OrganizationModel.id
-                    == OrganizationMembershipModel.organization_id,
+                    OrganizationModel.id == OrganizationMembershipModel.organization_id,
                 )
                 .where(
                     OrganizationMembershipModel.user_id == user.id,
