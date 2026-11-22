@@ -1,8 +1,10 @@
 import hashlib
+import json
 import re
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID, uuid4
+from xml.etree import ElementTree
 
 from app.core.exceptions import (
     ConflictError,
@@ -13,6 +15,85 @@ from app.domain.releases import Release, ReleaseArtifact, ReleaseArtifactKind
 from app.services.release_eligibility import is_release_eligible_run
 
 _IMAGE_REFERENCE = re.compile(r"(?P<name>[^\s@]+)@sha256:(?P<digest>[0-9a-f]{64})")
+_MAX_COVERAGE_REPORT_BYTES = 5 * 1024 * 1024
+
+
+def _coverage_threshold(run) -> float | None:
+    resolved_definition = getattr(run, "resolved_definition", None)
+    for stage in getattr(resolved_definition, "stages", ()):
+        for step in stage.steps:
+            if step.step_id not in {"pytest_coverage", "npm_test_coverage"}:
+                continue
+            for argument in getattr(step.operation, "argv", ()):
+                if argument.startswith("--cov-fail-under="):
+                    try:
+                        value = float(argument.partition("=")[2])
+                    except ValueError:
+                        return None
+                    return value if 0 < value <= 100 else None
+            for name, raw_value in getattr(step.operation, "environment", ()):
+                if name != "ORVION_COVERAGE_THRESHOLD":
+                    continue
+                try:
+                    value = float(raw_value)
+                except ValueError:
+                    return None
+                return value if 0 < value <= 100 else None
+    return None
+
+
+def _coverage_metadata(name: str, raw: str, threshold: float | None) -> dict:
+    metadata: dict[str, object] = {
+        "coverage_status": "INVALID",
+        "coverage_threshold_status": "NOT_CONFIGURED",
+    }
+    if len(raw.encode("utf-8")) > _MAX_COVERAGE_REPORT_BYTES:
+        metadata["coverage_reason"] = "REPORT_TOO_LARGE"
+        return metadata
+    try:
+        if name == "coverage.xml":
+            if "<!DOCTYPE" in raw.upper() or "<!ENTITY" in raw.upper():
+                raise ValueError("unsafe XML declaration")
+            root = ElementTree.fromstring(raw)
+            line_rate = root.attrib.get("line-rate")
+            if line_rate is None:
+                covered = float(root.attrib["lines-covered"])
+                valid = float(root.attrib["lines-valid"])
+                percentage = 100 * covered / valid if valid else 0.0
+            else:
+                percentage = 100 * float(line_rate)
+        elif name == "coverage-summary.json":
+            document = json.loads(raw)
+            percentage = float(document["total"]["lines"]["pct"])
+        else:
+            return metadata
+        if not 0 <= percentage <= 100:
+            raise ValueError("coverage percentage is outside 0-100")
+    except (
+        ElementTree.ParseError,
+        KeyError,
+        TypeError,
+        ValueError,
+        json.JSONDecodeError,
+    ):
+        metadata["coverage_reason"] = "REPORT_INVALID"
+        return metadata
+    metadata.update(
+        {
+            "coverage_status": "VALID",
+            "coverage_percent": round(percentage, 2),
+        }
+    )
+    if threshold is not None:
+        metadata.update(
+            {
+                "coverage_threshold": threshold,
+                "coverage_threshold_status": (
+                    "PASSED" if percentage >= threshold else "FAILED"
+                ),
+            }
+        )
+    return metadata
 
 
 class ReleaseStorePort(Protocol):
@@ -148,20 +229,109 @@ class ReleaseService:
                         },
                     )
                 )
+        coverage_threshold = _coverage_threshold(run)
         for artifact in self._artifacts.list(run.id):
             stage_group = groups.get(artifact.stage_definition_id, "").casefold()
             kind = kind_by_group.get(stage_group)
+            if stage_group == "package" and artifact.step_definition_id in {
+                "trivy_built_image",
+                "bind_sbom",
+                "license_compliance",
+                "provenance_attestation",
+                "cosign_sign_verify",
+            }:
+                kind = ReleaseArtifactKind.SECURITY_RESULT
             if kind:
+                metadata = {
+                    "name": artifact.name,
+                    "content_type": artifact.content_type,
+                    "size_bytes": artifact.size_bytes,
+                    "run_id": str(run.id),
+                    "pipeline_id": str(run.pipeline_id),
+                    "project_id": str(project.id),
+                    "commit": run.source_commit,
+                    "image_digest": image_reference,
+                }
+                if artifact.name in {"coverage.xml", "coverage-summary.json"}:
+                    try:
+                        _, coverage_raw = self._artifacts.read_text(run.id, artifact.id)
+                    except (OSError, UnicodeError):
+                        coverage_raw = ""
+                    metadata.update(
+                        _coverage_metadata(
+                            artifact.name, coverage_raw, coverage_threshold
+                        )
+                    )
+                if artifact.name in {
+                    "architecture-compliance.json",
+                    "trivy-iac.json",
+                    "sbom-binding.json",
+                    "license-compliance.json",
+                    "provenance.json",
+                    "signing.json",
+                }:
+                    try:
+                        _, raw = self._artifacts.read_text(run.id, artifact.id)
+                        document = json.loads(raw)
+                    except (OSError, UnicodeError, json.JSONDecodeError):
+                        document = {}
+                    if isinstance(document, dict):
+                        evidence_document = (
+                            document.get("orvion", {})
+                            if artifact.name == "provenance.json"
+                            else document
+                        )
+                        if not isinstance(evidence_document, dict):
+                            evidence_document = {}
+                        for key in (
+                            "status",
+                            "component_id",
+                            "sbom_sha256",
+                            "format",
+                            "reason",
+                        ):
+                            if evidence_document.get(key) is not None:
+                                metadata[key] = str(evidence_document[key])[:2048]
+                        for source_key, metadata_key in (
+                            ("run_id", "evidence_run_id"),
+                            ("commit", "evidence_commit"),
+                            ("image_digest", "evidence_image_digest"),
+                        ):
+                            if evidence_document.get(source_key) is not None:
+                                metadata[metadata_key] = str(
+                                    evidence_document[source_key]
+                                )[:2048]
+                        if artifact.name == "provenance.json":
+                            subjects = document.get("subject") or []
+                            predicate = document.get("predicate") or {}
+                            build = predicate.get("buildDefinition") or {}
+                            details = predicate.get("runDetails") or {}
+                            if subjects and isinstance(subjects[0], dict):
+                                digest = subjects[0].get("digest") or {}
+                                if isinstance(digest, dict) and digest.get("sha256"):
+                                    metadata["provenance_digest"] = str(
+                                        digest["sha256"]
+                                    )[:64]
+                            parameters = build.get("externalParameters") or {}
+                            if isinstance(parameters, dict) and parameters.get(
+                                "sourceCommit"
+                            ):
+                                metadata["provenance_commit"] = str(
+                                    parameters["sourceCommit"]
+                                )[:255]
+                            invocation = details.get("metadata") or {}
+                            if isinstance(invocation, dict) and invocation.get(
+                                "invocationId"
+                            ):
+                                metadata["provenance_run_id"] = str(
+                                    invocation["invocationId"]
+                                )[:255]
                 evidence.append(
                     ReleaseArtifact(
                         release_id=release_id,
                         kind=kind,
                         reference=f"run-artifact:{artifact.id}",
-                        sanitized_metadata={
-                            "name": artifact.name,
-                            "content_type": artifact.content_type,
-                            "size_bytes": artifact.size_bytes,
-                        },
+                        sanitized_metadata=metadata,
                     )
                 )
         release = Release(

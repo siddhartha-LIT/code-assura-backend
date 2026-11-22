@@ -45,9 +45,7 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=[
-            item.strip()
-            for item in settings.cors_origins.split(",")
-            if item.strip()
+            item.strip() for item in settings.cors_origins.split(",") if item.strip()
         ],
         allow_credentials=True,
         allow_methods=["*"],
@@ -79,7 +77,7 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
         from app.auth.routes import create_auth_router
         from app.auth.sessions import SessionCookieSettings
         from app.auth.stores import (
-            InMemoryAuthorizationRequestStore,
+            SqlAuthorizationRequestStore,
             SqlIdentityResolver,
             SqlSessionStore,
         )
@@ -107,13 +105,17 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
             )
         auth_http_client = httpx.AsyncClient(
             timeout=httpx.Timeout(settings.upstream_timeout_seconds),
+            # Authentication must not silently inherit stale or untrusted
+            # process-level proxy variables. Azure/local OIDC is direct unless
+            # an explicit provider transport is configured.
+            trust_env=False,
         )
         auth_session_store = SqlSessionStore(SessionFactory)
         application.state.auth_sessions = auth_session_store
         auth_flow = OidcAuthorizationFlow(
             config=auth_config,
             client=HttpOidcClient(auth_config, auth_http_client),
-            requests=InMemoryAuthorizationRequestStore(),
+            requests=SqlAuthorizationRequestStore(SessionFactory),
             sessions=auth_session_store,
             identities=SqlIdentityResolver(SessionFactory),
         )

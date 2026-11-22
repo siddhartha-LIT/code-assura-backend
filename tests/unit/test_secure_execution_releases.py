@@ -1,3 +1,4 @@
+import json
 from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -126,8 +127,16 @@ class _Projects:
 
 
 class _Artifacts:
+    def __init__(self, artifacts=(), documents=None):
+        self._artifacts = artifacts
+        self._documents = documents or {}
+
     def list(self, _run_id):
-        return ()
+        return self._artifacts
+
+    def read_text(self, _run_id, artifact_id):
+        artifact = next(item for item in self._artifacts if item.id == artifact_id)
+        return artifact, self._documents[artifact_id]
 
 
 class _Deployments:
@@ -153,7 +162,12 @@ class _Deployments:
         return ()
 
 
-def _release_service(status=ExecutionStatus.PASSED, digest: bool | str = True):
+def _release_service(
+    status=ExecutionStatus.PASSED,
+    digest: bool | str = True,
+    *,
+    artifacts=None,
+):
     organization_id, project_id, pipeline_id, run_id = (
         uuid4(),
         uuid4(),
@@ -176,7 +190,18 @@ def _release_service(status=ExecutionStatus.PASSED, digest: bool | str = True):
         source_commit="b" * 40,
         status=status,
         stages=(),
-        resolved_definition=SimpleNamespace(groups=()),
+        resolved_definition=SimpleNamespace(
+            groups=(
+                SimpleNamespace(
+                    group_id="package",
+                    stages=(
+                        SimpleNamespace(
+                            stage_id="capture_immutable_image", group_id="package"
+                        ),
+                    ),
+                ),
+            )
+        ),
         output_values=lambda: {"image_digest": image} if image else {},
     )
     pipeline = SimpleNamespace(id=pipeline_id, project_id=project_id)
@@ -188,7 +213,7 @@ def _release_service(status=ExecutionStatus.PASSED, digest: bool | str = True):
         SimpleNamespace(get=lambda value: pipeline if value == pipeline_id else None),
         _Projects(organization_id, project_id),
         SimpleNamespace(get_repository=lambda value: repository),
-        _Artifacts(),
+        artifacts or _Artifacts(),
         deployments,
     )
     return service, organization_id, run_id, deployments.target.id
@@ -216,6 +241,50 @@ def test_release_is_derived_from_successful_run_and_is_idempotent() -> None:
     assert release.image_digest == "a" * 64
     with pytest.raises(FrozenInstanceError):
         release.image_digest = "b" * 64
+
+
+def test_release_binds_supply_chain_artifact_to_exact_run_commit_and_digest() -> None:
+    artifact_id = uuid4()
+    artifact = SimpleNamespace(
+        id=artifact_id,
+        stage_definition_id="capture_immutable_image",
+        step_definition_id="bind_sbom",
+        name="sbom-binding.json",
+        content_type="application/json",
+        size_bytes=512,
+    )
+    documents = {
+        artifact_id: json.dumps(
+            {
+                "status": "AVAILABLE",
+                "component_id": "component-1",
+                "sbom_sha256": "c" * 64,
+                "format": "CycloneDX",
+            }
+        )
+    }
+    service, organization_id, run_id, target_id = _release_service(
+        artifacts=_Artifacts((artifact,), documents)
+    )
+
+    release = service.create_verified(
+        organization_id=organization_id,
+        user_id=uuid4(),
+        run_id=run_id,
+        deployment_target_id=target_id,
+        idempotency_key=None,
+    )
+
+    evidence = next(
+        item
+        for item in release.artifacts
+        if item.reference == f"run-artifact:{artifact_id}"
+    )
+    assert evidence.sanitized_metadata["run_id"] == str(run_id)
+    assert evidence.sanitized_metadata["commit"] == "b" * 40
+    assert evidence.sanitized_metadata["image_digest"] == release.image_reference
+    assert evidence.sanitized_metadata["component_id"] == "component-1"
+    assert evidence.sanitized_metadata["sbom_sha256"] == "c" * 64
 
 
 @pytest.mark.parametrize(

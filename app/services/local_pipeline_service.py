@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from app.core.config import settings
 from app.core.exceptions import OperationNotReadyError
 from app.domain.common.errors import DomainValidationError
 from app.domain.common.identifiers import EntityId
@@ -114,6 +115,7 @@ class LocalPipelineRunService:
                 "runtime_version": component.language_version,
                 "framework": component.framework.value,
                 "artifact_type": component.artifact_type.value,
+                "component_id": str(getattr(component, "id", "")),
                 "coverage_threshold": 0,
                 "dockerfile_directory": dockerfile_directory,
                 "docker_build_context": workspace_directory,
@@ -126,6 +128,18 @@ class LocalPipelineRunService:
                     r"alembic|docs|scripts)(/|$)"
                 ),
                 "trivy_severity": "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL",
+                "iac_scanning_enabled": settings.pipeline_iac_scanning_enabled,
+                "license_allow": settings.pipeline_license_allow,
+                "license_deny": settings.pipeline_license_deny,
+                "license_review": settings.pipeline_license_review,
+                "approved_technologies": settings.pipeline_approved_technologies,
+                "cosign_enabled": settings.pipeline_cosign_enabled,
+                "cosign_certificate_oidc_issuer": (
+                    settings.pipeline_cosign_certificate_oidc_issuer
+                ),
+                "cosign_certificate_identity": (
+                    settings.pipeline_cosign_certificate_identity
+                ),
                 "registry_azure_connection_id": (
                     registry_binding or {}
                 ).get("azure_connection_id", ""),
@@ -148,6 +162,7 @@ class LocalPipelineRunService:
             "source.checkout@1",
             "container.build@1",
             "registry.publish@1",
+            "supply-chain.evidence@1",
             "azure.container-app.deploy@1",
         }
         unsupported_actions = sorted(

@@ -6,6 +6,7 @@ import httpx
 from app.core.config import settings
 from app.core.exceptions import OperationNotReadyError
 from app.core.security import CredentialCipher
+from app.crud.crud_governance import InMemoryGovernanceStore
 from app.crud.crud_security import InMemorySecurityFindingStore
 from app.crud.memory import (
     InMemoryCredentialStore,
@@ -61,8 +62,10 @@ from app.services.execution.engine import (
     PipelineExecutionEngine,
     PipelineExecutionService,
 )
+from app.services.execution.evidence_actions import SupplyChainEvidenceAction
 from app.services.execution.locks import LocalDeploymentTargetLock
 from app.services.execution_queue_service import ExecutionQueueService
+from app.services.governance_service import GovernanceService
 from app.services.integrations.azure_provider import AzureRestDiscovery
 from app.services.integrations.git_providers import HttpGitProviderValidator
 from app.services.local_pipeline_service import LocalPipelineRunService
@@ -114,6 +117,7 @@ class ApplicationContainer:
     performance: PerformanceService | None = None
     monitoring_telemetry: Any | None = None
     monitoring_logs: Any | None = None
+    governance: GovernanceService | None = None
     # Resources (HTTP clients) closed on application shutdown.
     resources: tuple[Any, ...] = field(default_factory=tuple)
 
@@ -140,6 +144,7 @@ def _build(
     runner_registration_store,
     project_delivery_store,
     security_store,
+    governance_store,
     performance_session_factory=None,
     deployment_locks=None,
     safe_local_worker: bool = False,
@@ -187,6 +192,7 @@ def _build(
     security_query = SecurityQueryService(
         security_store, projects, pipelines, run_service
     )
+    governance = GovernanceService(governance_store, project_service, security_query)
     performance = (
         PerformanceService(
             performance_session_factory,
@@ -196,6 +202,7 @@ def _build(
                 if item.strip()
             ),
             log_limit=settings.performance_log_max_bytes,
+            evidence_max_age_seconds=settings.performance_evidence_max_age_seconds,
         )
         if performance_session_factory is not None
         else None
@@ -243,6 +250,7 @@ def _build(
             acr_subscription_id=settings.acr_subscription_id,
             acr_login_server=settings.acr_login_server,
         )
+        command_executor = isolated_executor
         actions.register(
             "source.checkout@1",
             ContainerSourceCheckoutAction(
@@ -278,6 +286,11 @@ def _build(
             AzureContainerAppDeployAction(None, None, None),
         )
     else:
+        command_executor = LocalCommandExecutor(
+            settings.docker_workspace_volume,
+            settings.pipeline_executor_capture_max_bytes,
+            settings.trivy_db_cache_volume,
+        )
         actions.register(
             "source.checkout@1", SourceCheckoutAction(repository_integrations)
         )
@@ -301,20 +314,19 @@ def _build(
                 settings.application_health_url,
             ),
         )
+    actions.register(
+        "supply-chain.evidence@1",
+        SupplyChainEvidenceAction(
+            command_executor,
+            cosign_enabled=settings.pipeline_cosign_enabled,
+        ),
+    )
     workspace = LocalRunWorkspace(settings.pipeline_workspace_root)
     deployment_locks = deployment_locks or LocalDeploymentTargetLock()
     execution_service = PipelineExecutionService(
         runs,
         PipelineExecutionEngine(
-            (
-                isolated_executor
-                if safe_local_worker
-                else LocalCommandExecutor(
-                    settings.docker_workspace_volume,
-                    settings.pipeline_executor_capture_max_bytes,
-                    settings.trivy_db_cache_volume,
-                )
-            ),
+            command_executor,
             workspace,
             actions,
             deployment_locks,
@@ -396,6 +408,9 @@ def _build(
         ),
         performance_gate=performance,
     )
+    governance.bind_delivery_service(project_delivery)
+    if performance is not None:
+        performance.bind_release_source(project_delivery)
     runner_readiness = RunnerReadinessService(
         runner_registration_store,
         provider=settings.execution_runner_provider,
@@ -426,6 +441,8 @@ def _build(
             freshness_seconds=settings.monitoring_freshness_seconds,
         ),
     )
+    governance.bind_readiness_sources(releases, performance, monitoring_telemetry)
+    project_delivery.bind_governance_service(governance)
     return ApplicationContainer(
         projects=project_service,
         pipelines=pipeline_service,
@@ -459,9 +476,8 @@ def _build(
         security=security_query,
         performance=performance,
         monitoring_telemetry=monitoring_telemetry,
-        monitoring_logs=LokiLogQueryService(
-            provider_client, settings.loki_query_url
-        ),
+        monitoring_logs=LokiLogQueryService(provider_client, settings.loki_query_url),
+        governance=governance,
         resources=(provider_client,),
     )
 
@@ -486,6 +502,7 @@ def build_development_container() -> ApplicationContainer:
         InMemoryRunnerRegistrationStore(),
         InMemoryProjectDeliveryStore(),
         InMemorySecurityFindingStore(),
+        InMemoryGovernanceStore(),
     )
 
 
@@ -500,6 +517,7 @@ def build_production_container(
     from app.crud.crud_component import SqlPipelineComponentRepository
     from app.crud.crud_deployment import SqlDeploymentStore
     from app.crud.crud_execution import SqlExecutionQueueStore
+    from app.crud.crud_governance import SqlGovernanceStore
     from app.crud.crud_pipeline import (
         SqlPipelineConfigRepository,
         SqlPipelineRepository,
@@ -539,6 +557,7 @@ def build_production_container(
         SqlRunnerRegistrationStore(SessionFactory),
         SqlProjectDeliveryStore(SessionFactory),
         SqlSecurityFindingStore(SessionFactory),
+        SqlGovernanceStore(SessionFactory),
         SessionFactory,
         PostgresDeploymentTargetLock(engine),
         safe_local_worker=safe_local_worker,

@@ -35,9 +35,7 @@ from prometheus_client import (
 from app.core.config import settings
 
 CORRELATION_ID: ContextVar[str] = ContextVar("orvion_correlation_id", default="")
-LOG_SERVICE_NAME: ContextVar[str] = ContextVar(
-    "orvion_log_service_name", default=""
-)
+LOG_SERVICE_NAME: ContextVar[str] = ContextVar("orvion_log_service_name", default="")
 HTTP_REQUESTS = Counter(
     "orvion_http_requests_total",
     "FastAPI requests by bounded route, method, and status class",
@@ -107,14 +105,28 @@ class AccessLogRedactionFilter(logging.Filter):
         return True
 
 
+def install_access_log_redaction() -> None:
+    """Protect OAuth query values even when full observability is disabled."""
+    logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(item, AccessLogRedactionFilter) for item in logger.filters):
+        logger.addFilter(AccessLogRedactionFilter())
+    for handler in logger.handlers:
+        if not any(
+            isinstance(item, AccessLogRedactionFilter) for item in handler.filters
+        ):
+            handler.addFilter(AccessLogRedactionFilter())
+
+
 def _metrics_token() -> str:
     if settings.metrics_bearer_token:
         return settings.metrics_bearer_token.get_secret_value().strip()
     if settings.metrics_bearer_token_file:
         try:
-            return Path(settings.metrics_bearer_token_file).read_text(
-                encoding="utf-8"
-            ).strip()
+            return (
+                Path(settings.metrics_bearer_token_file)
+                .read_text(encoding="utf-8")
+                .strip()
+            )
         except OSError as exc:
             raise RuntimeError("Metrics bearer token file is unavailable") from exc
     return ""
@@ -213,6 +225,7 @@ def configure_tracing(service_name: str) -> None:
 
 
 def instrument_fastapi(app: FastAPI) -> None:
+    install_access_log_redaction()
     if not settings.observability_enabled:
         return
     token = _metrics_token()
@@ -253,15 +266,20 @@ def instrument_fastapi(app: FastAPI) -> None:
             route = request.scope.get("route")
             route_path = getattr(route, "path", "unmatched")
             route_label = route_path if len(route_path) <= 160 else "oversized"
-            method = request.method if request.method in {
-                "GET",
-                "POST",
-                "PUT",
-                "PATCH",
-                "DELETE",
-                "OPTIONS",
-                "HEAD",
-            } else "OTHER"
+            method = (
+                request.method
+                if request.method
+                in {
+                    "GET",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE",
+                    "OPTIONS",
+                    "HEAD",
+                }
+                else "OTHER"
+            )
             HTTP_REQUESTS.labels(
                 route=route_label,
                 method=method,
@@ -329,4 +347,3 @@ def configure_worker_observability() -> ThreadingHTTPServer | None:
     configure_logging()
     configure_tracing("orvion-worker")
     return start_worker_metrics_server()
-

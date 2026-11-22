@@ -17,7 +17,7 @@ from app.domain.execution_jobs import (
     ExecutionJobStatus,
     RunnerExecutionRequest,
 )
-from app.domain.runs.status import TERMINAL_STATUSES
+from app.domain.runs.status import TERMINAL_STATUSES, ExecutionStatus
 from app.services.execution.security import SecretRedactor
 
 logger = logging.getLogger("orvion.execution.worker")
@@ -177,7 +177,14 @@ class ExistingEngineRunner:
         run = self._runs.get(request.run_id) if self._runs is not None else None
         if run is None or run.status not in TERMINAL_STATUSES:
             try:
-                await self._execution.execute(request.run_id)
+                # Enqueueing has already atomically claimed the pipeline run and
+                # moved it to QUEUED.  The durable execution-job lease is the
+                # worker's ownership fence, so claiming the run a second time
+                # would reject every queued job as "already claimed".
+                if run is not None and run.status is ExecutionStatus.QUEUED:
+                    await self._execution.execute_claimed(run)
+                else:
+                    await self._execution.execute(request.run_id)
             except Exception as exc:
                 self._runs.fail_active_execution(
                     request.run_id,

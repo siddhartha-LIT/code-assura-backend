@@ -18,6 +18,8 @@ class Permission(StrEnum):
     ARTIFACT_READ = "artifact:read"
     SECURITY_READ = "security:read"
     SECURITY_MANAGE = "security:manage"
+    GOVERNANCE_READ = "governance:read"
+    GOVERNANCE_MANAGE = "governance:manage"
     APPROVAL_DECIDE = "approval:decide"
     AUDIT_READ = "audit:read"
     QA_READ = "qa:read"
@@ -52,6 +54,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.ARTIFACT_READ,
             Permission.CLOUD_READ,
             Permission.CLOUD_MANAGE,
+            Permission.GOVERNANCE_READ,
         }
     ),
     Role.DEVELOPER: frozenset(
@@ -62,6 +65,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.LOG_READ,
             Permission.ARTIFACT_READ,
             Permission.CLOUD_READ,
+            Permission.GOVERNANCE_READ,
         }
     ),
     Role.SECURITY_ENGINEER: frozenset(
@@ -73,6 +77,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.ARTIFACT_READ,
             Permission.SECURITY_READ,
             Permission.SECURITY_MANAGE,
+            Permission.GOVERNANCE_READ,
+            Permission.GOVERNANCE_MANAGE,
         }
     ),
     Role.AUDITOR: frozenset(
@@ -84,6 +90,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.ARTIFACT_READ,
             Permission.SECURITY_READ,
             Permission.AUDIT_READ,
+            Permission.GOVERNANCE_READ,
         }
     ),
     Role.APPROVER: frozenset(
@@ -93,6 +100,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.RUN_READ,
             Permission.SECURITY_READ,
             Permission.APPROVAL_DECIDE,
+            Permission.GOVERNANCE_READ,
         }
     ),
 }

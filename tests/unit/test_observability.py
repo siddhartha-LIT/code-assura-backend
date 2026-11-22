@@ -11,6 +11,7 @@ from app.core.observability import (
     CORRELATION_ID,
     AccessLogRedactionFilter,
     CorrelatedJsonFormatter,
+    install_access_log_redaction,
     start_worker_metrics_server,
 )
 from app.main import create_app
@@ -90,6 +91,21 @@ def test_access_log_filter_redacts_oauth_query_values():
     assert "safe=value" in message
 
 
+def test_access_log_redaction_is_installed_without_observability(monkeypatch):
+    logger = logging.getLogger("uvicorn.access")
+    original_filters = list(logger.filters)
+    logger.filters.clear()
+    try:
+        install_access_log_redaction()
+        install_access_log_redaction()
+        assert (
+            sum(isinstance(item, AccessLogRedactionFilter) for item in logger.filters)
+            == 1
+        )
+    finally:
+        logger.filters[:] = original_filters
+
+
 def test_worker_metrics_server_requires_bearer_token(monkeypatch):
     enable_metrics(monkeypatch)
     monkeypatch.setattr(settings, "worker_metrics_host", "127.0.0.1")
@@ -108,4 +124,3 @@ def test_worker_metrics_server_requires_bearer_token(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
-

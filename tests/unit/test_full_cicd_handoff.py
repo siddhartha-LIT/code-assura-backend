@@ -46,6 +46,31 @@ def test_existing_runner_calls_post_execution_after_ci() -> None:
     asyncio.run(scenario())
 
 
+def test_existing_runner_executes_an_already_queued_run_without_reclaiming() -> None:
+    async def scenario() -> None:
+        run_id = uuid4()
+        queued_run = SimpleNamespace(id=run_id, status=ExecutionStatus.QUEUED)
+        execution = SimpleNamespace(
+            execute=AsyncMock(),
+            execute_claimed=AsyncMock(),
+        )
+        runs = SimpleNamespace(get=Mock(return_value=queued_run))
+        runner = ExistingEngineRunner(
+            execution,
+            runs,
+            None,
+            None,
+            enabled=True,
+        )
+
+        await runner.execute(SimpleNamespace(run_id=run_id))
+
+        execution.execute_claimed.assert_awaited_once_with(queued_run)
+        execution.execute.assert_not_awaited()
+
+    asyncio.run(scenario())
+
+
 def test_existing_runner_retries_delivery_without_rerunning_terminal_ci() -> None:
     async def scenario() -> None:
         run_id = uuid4()
@@ -221,6 +246,8 @@ def test_automatic_dev_handoff_builds_complete_immutable_bundle(
     service = ProjectDeliveryService(
         store, projects, pipelines, components, releases, Mock()
     )
+    governance = Mock()
+    service.bind_governance_service(governance)
     deployment = SimpleNamespace(id=uuid4(), status=DeploymentStatus.PENDING)
     service.create_deployment = Mock(return_value=deployment)
     service.execute_deployment = AsyncMock(return_value=deployment)
@@ -242,6 +269,7 @@ def test_automatic_dev_handoff_builds_complete_immutable_bundle(
                 )
             )
         assert store.list_bundles(organization_id, project_id) == ()
+        governance.process_release_bundle_shadow.assert_not_called()
         service.create_deployment.assert_not_called()
         return
 
@@ -250,6 +278,9 @@ def test_automatic_dev_handoff_builds_complete_immutable_bundle(
     )
 
     bundle = store.list_bundles(organization_id, project_id)[0]
+    governance.process_release_bundle_shadow.assert_called_once_with(
+        organization_id, actor_id, project_id, bundle
+    )
     deployment_payload = service.create_deployment.call_args.args[-1]
     assert {item.component_id for item in bundle.items} == {
         item.id for item in components_list

@@ -55,6 +55,24 @@ class ProjectDeliveryService:
         self._qaops_hmac_secret = qaops_hmac_secret
         self._approval_notifier = approval_notifier
         self._performance_gate = performance_gate
+        self._governance = None
+
+    def bind_governance_service(self, governance) -> None:
+        """Attach the optional SHADOW governance observer after container wiring."""
+        self._governance = governance
+
+    def _observe_bundle(self, organization_id, user_id, project_id, bundle) -> None:
+        if self._governance is None:
+            return
+        try:
+            self._governance.process_release_bundle_shadow(
+                organization_id, user_id, project_id, bundle
+            )
+        except Exception:  # governance is observational and must not alter delivery
+            logger.exception(
+                "SHADOW governance processing failed for release bundle %s",
+                bundle.id,
+            )
 
     def deployment_capabilities(self, organization_id, project_id):
         self._project(organization_id, project_id)
@@ -188,7 +206,9 @@ class ProjectDeliveryService:
             eligibility="eligible",
             created_by_user_id=user_id,
         )
-        return self._store.add_bundle(bundle)
+        bundle = self._store.add_bundle(bundle)
+        self._observe_bundle(organization_id, user_id, project_id, bundle)
+        return bundle
 
     def list_bundles(self, organization_id, project_id):
         self._project(organization_id, project_id)
@@ -597,6 +617,8 @@ class ProjectDeliveryService:
                 actor_id,
                 ProjectReleaseBundleWrite(items=bundle_items),
             )
+        else:
+            self._observe_bundle(organization_id, actor_id, project_id, bundle)
         deployment = self.create_deployment(
             organization_id,
             project_id,

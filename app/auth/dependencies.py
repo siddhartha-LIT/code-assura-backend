@@ -97,6 +97,9 @@ require_artifact_read = require_permission(Permission.ARTIFACT_READ)
 require_cloud_read = require_permission(Permission.CLOUD_READ)
 require_cloud_manage = require_permission(Permission.CLOUD_MANAGE)
 require_security_manage = require_permission(Permission.SECURITY_MANAGE)
+require_governance_read = require_permission(Permission.GOVERNANCE_READ)
+require_governance_manage = require_permission(Permission.GOVERNANCE_MANAGE)
+require_approval_decide = require_permission(Permission.APPROVAL_DECIDE)
 
 
 def get_authorized_project(

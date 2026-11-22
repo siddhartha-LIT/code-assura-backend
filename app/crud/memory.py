@@ -132,6 +132,10 @@ class InMemoryPipelineRepository:
                 for item in self._items.values()
             )
 
+    def delete(self, pipeline_id: EntityId) -> None:
+        with self._lock:
+            self._items.pop(pipeline_id, None)
+
 
 class InMemoryPipelineComponentRepository:
     def __init__(self) -> None:
