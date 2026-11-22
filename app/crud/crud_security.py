@@ -272,6 +272,27 @@ class SqlSecurityFindingStore:
             ).all()
             return tuple(_finding(row) for row in rows)
 
+    def list_findings_for_runs(
+        self, run_ids: tuple[EntityId, ...]
+    ) -> tuple[SecurityFinding, ...]:
+        if not run_ids:
+            return ()
+        with self._session_factory() as session:
+            rows = session.scalars(
+                select(SecurityFindingModel)
+                .join(
+                    SecurityFindingOccurrenceModel,
+                    SecurityFindingOccurrenceModel.finding_id
+                    == SecurityFindingModel.id,
+                )
+                .where(
+                    SecurityFindingOccurrenceModel.run_id.in_(map(str, run_ids))
+                )
+                .distinct()
+                .order_by(SecurityFindingModel.last_seen_at.desc())
+            ).all()
+            return tuple(_finding(row) for row in rows)
+
     def list_scans(
         self, pipeline_ids: tuple[EntityId, ...]
     ) -> tuple[SecurityScanRun, ...]:
@@ -520,6 +541,25 @@ class InMemorySecurityFindingStore:
                     item
                     for item in self._findings.values()
                     if item.pipeline_id in allowed
+                ),
+                key=lambda item: item.last_seen_at,
+                reverse=True,
+            )
+        )
+
+    def list_findings_for_runs(self, run_ids):
+        allowed = set(run_ids)
+        finding_ids = {
+            finding_id
+            for finding_id, run_id, _step_id in self._occurrences
+            if run_id in allowed
+        }
+        return tuple(
+            sorted(
+                (
+                    item
+                    for item in self._findings.values()
+                    if item.id in finding_ids
                 ),
                 key=lambda item: item.last_seen_at,
                 reverse=True,

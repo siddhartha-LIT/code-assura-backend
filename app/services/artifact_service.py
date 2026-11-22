@@ -22,6 +22,9 @@ _REPORTS = (
     _ReportDefinition("mypy", ".sdlc/mypy.json", "application/json"),
     _ReportDefinition("pytest_coverage", ".sdlc/junit.xml", "application/xml"),
     _ReportDefinition("pytest_coverage", ".sdlc/coverage.xml", "application/xml"),
+    _ReportDefinition(
+        "npm_test_coverage", "coverage/coverage-summary.json", "application/json"
+    ),
     _ReportDefinition("gitleaks", ".sdlc/gitleaks.json", "application/json"),
     _ReportDefinition("semgrep", ".sdlc/semgrep.json", "application/json"),
     _ReportDefinition("bandit", ".sdlc/bandit.json", "application/json"),
@@ -33,6 +36,25 @@ _REPORTS = (
     _ReportDefinition(
         "trivy_built_image", ".sdlc/trivy-image.json", "application/json"
     ),
+    _ReportDefinition(
+        "trivy_built_image",
+        ".sdlc/trivy-image-sbom.cdx.json",
+        "application/vnd.cyclonedx+json",
+    ),
+    _ReportDefinition(
+        "architecture_compliance",
+        ".sdlc/architecture-compliance.json",
+        "application/json",
+    ),
+    _ReportDefinition("trivy_iac", ".sdlc/trivy-iac.json", "application/json"),
+    _ReportDefinition("bind_sbom", ".sdlc/sbom-binding.json", "application/json"),
+    _ReportDefinition(
+        "license_compliance", ".sdlc/license-compliance.json", "application/json"
+    ),
+    _ReportDefinition(
+        "provenance_attestation", ".sdlc/provenance.json", "application/json"
+    ),
+    _ReportDefinition("cosign_sign_verify", ".sdlc/signing.json", "application/json"),
 )
 
 

@@ -52,6 +52,43 @@ def test_semgrep_findings_are_normalized_with_stable_fingerprint() -> None:
     assert first[0].fingerprint == second[0].fingerprint
 
 
+def test_license_and_iac_evidence_are_normalized_without_assuming_compliance():
+    licenses = normalize_security_report(
+        "license_compliance",
+        {
+            "dependencies": [
+                {
+                    "name": "unknown-package",
+                    "licenses": [],
+                    "decision": "UNKNOWN",
+                }
+            ]
+        },
+    )
+    iac = normalize_security_report(
+        "trivy_iac",
+        {
+            "Results": [
+                {
+                    "Target": "main.tf",
+                    "Misconfigurations": [
+                        {
+                            "ID": "AVD-AZU-0001",
+                            "Title": "Public access",
+                            "Severity": "HIGH",
+                        }
+                    ],
+                }
+            ]
+        },
+    )
+
+    assert licenses[0].severity == "MEDIUM"
+    assert licenses[0].rule == "license-unknown"
+    assert iac[0].severity == "HIGH"
+    assert iac[0].source_location == "main.tf"
+
+
 def test_duplicate_advisories_in_one_report_are_deduplicated() -> None:
     advisory = {"id": "CVE-2026-1", "description": "duplicate advisory"}
     findings = normalize_security_report(
@@ -158,9 +195,12 @@ def test_store_deduplicates_findings_across_runs_and_query_is_project_scoped() -
         },
     )
     now = datetime.now(UTC)
+    run_ids_a = []
     for index in range(2):
+        run_id = uuid4()
+        run_ids_a.append(run_id)
         store.ingest(
-            uuid4(),
+            run_id,
             pipeline_a,
             "Bandit",
             "bandit",
@@ -169,7 +209,8 @@ def test_store_deduplicates_findings_across_runs_and_query_is_project_scoped() -
             1,
             finding,
         )
-    store.ingest(uuid4(), pipeline_b, "Bandit", "bandit", "FAILED", now, 1, finding)
+    run_id_b = uuid4()
+    store.ingest(run_id_b, pipeline_b, "Bandit", "bandit", "FAILED", now, 1, finding)
 
     organization_id, project_a, project_b = uuid4(), uuid4(), uuid4()
     projects = Mock()
@@ -181,10 +222,11 @@ def test_store_deduplicates_findings_across_runs_and_query_is_project_scoped() -
         2,
     )
     pipelines = Mock()
-    pipelines.list_by_project.side_effect = [
-        ((SimpleNamespace(id=pipeline_a),), 1),
-        ((SimpleNamespace(id=pipeline_b),), 1),
-    ]
+    pipelines.list_by_project.side_effect = lambda project_id, *_args: (
+        ((SimpleNamespace(id=pipeline_a),), 1)
+        if project_id == project_a
+        else ((SimpleNamespace(id=pipeline_b),), 1)
+    )
     runs = Mock()
     runs.list.return_value = ((), 0)
     runs.get.return_value = SimpleNamespace(
@@ -192,8 +234,11 @@ def test_store_deduplicates_findings_across_runs_and_query_is_project_scoped() -
         output_values=lambda: {"image_digest": "repo/app@sha256:" + "a" * 64},
     )
 
-    snapshot = SecurityQueryService(store, projects, pipelines, runs).snapshot(
-        organization_id, project_a
+    service = SecurityQueryService(store, projects, pipelines, runs)
+    snapshot = service.snapshot(organization_id, project_a)
+    runs.reset_mock()
+    release_snapshot = service.snapshot_for_runs(
+        organization_id, project_a, (run_ids_a[0], run_id_b)
     )
 
     assert len(snapshot["findings"]) == 1
@@ -204,6 +249,9 @@ def test_store_deduplicates_findings_across_runs_and_query_is_project_scoped() -
         "a" * 64
     )
     assert snapshot["gate_outcomes"][0].policy_version == 1
+    assert {item.run_id for item in release_snapshot["scans"]} == {run_ids_a[0]}
+    assert len(release_snapshot["findings"]) == 1
+    runs.get.assert_called_once_with(run_ids_a[0])
 
 
 def test_remediation_workflow_is_persisted_with_complete_audit_history() -> None:

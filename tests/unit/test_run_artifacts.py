@@ -69,3 +69,48 @@ def test_artifact_paths_cannot_traverse_workspace(tmp_path, run_factory) -> None
     assert service._safe_report_path(run.id, "../secret.json") is None
     response = client.get(f"/api/v1/runs/{run.id}/artifacts/{uuid4()}/content")
     assert response.status_code == 404
+
+
+def test_cyclonedx_and_supply_chain_reports_use_existing_artifact_service(
+    tmp_path, run_factory
+) -> None:
+    run = run_factory(
+        (
+            ("trivy_image_vulnerability_scan", (), ("trivy_built_image",)),
+            ("bind_sbom_evidence", (), ("bind_sbom",)),
+        )
+    )
+    report_root = tmp_path / str(run.id) / ".sdlc"
+    report_root.mkdir(parents=True)
+    (report_root / "trivy-image-sbom.cdx.json").write_text(
+        '{"bomFormat":"CycloneDX"}', encoding="utf-8"
+    )
+    (report_root / "sbom-binding.json").write_text(
+        '{"status":"AVAILABLE"}', encoding="utf-8"
+    )
+    runs = InMemoryPipelineRunRepository()
+    runs.add(run)
+
+    artifacts = RunArtifactService(runs, tmp_path).list(run.id)
+
+    assert {item.name for item in artifacts} == {
+        "trivy-image-sbom.cdx.json",
+        "sbom-binding.json",
+    }
+
+
+def test_react_coverage_summary_uses_existing_artifact_service(
+    tmp_path, run_factory
+) -> None:
+    run = run_factory((("unit_tests_coverage", (), ("npm_test_coverage",)),))
+    report = tmp_path / str(run.id) / "coverage" / "coverage-summary.json"
+    report.parent.mkdir(parents=True)
+    report.write_text('{"total":{"lines":{"pct":84.25}}}', encoding="utf-8")
+    runs = InMemoryPipelineRunRepository()
+    runs.add(run)
+
+    artifacts = RunArtifactService(runs, tmp_path).list(run.id)
+
+    assert len(artifacts) == 1
+    assert artifacts[0].name == "coverage-summary.json"
+    assert artifacts[0].step_definition_id == "npm_test_coverage"

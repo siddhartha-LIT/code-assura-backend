@@ -69,6 +69,19 @@ groups:
             display_name: Validate Configured Application Dockerfile
             image: busybox:1.37
             run: [test, -f, "${config.dockerfile_path}"]
+      - name: architecture_compliance
+        display_name: Architecture Compliance Evidence
+        steps:
+          - name: architecture_compliance
+            display_name: Evaluate Approved Technology Evidence
+            uses: supply-chain.evidence@1
+            with:
+              operation: architecture
+              language: "${config.language}"
+              framework: "${config.framework}"
+              runtime_version: "${config.runtime_version}"
+              approved_technologies: "${config.approved_technologies}"
+            continue_on_error: true
 
   - name: build
     display_name: BUILD
@@ -133,6 +146,7 @@ groups:
             working_directory: "${config.dockerfile_directory}"
             environment:
               CI: "true"
+              ORVION_COVERAGE_THRESHOLD: "${config.coverage_threshold}"
             timeout_seconds: 900
             continue_on_error: true
 
@@ -182,6 +196,16 @@ groups:
             working_directory: "${config.dockerfile_directory}"
             timeout_seconds: 900
             continue_on_error: true
+      - name: iac_security_scan
+        display_name: IaC Security Scan
+        steps:
+          - name: trivy_iac
+            display_name: Trivy IaC Configuration Scan
+            uses: supply-chain.evidence@1
+            with:
+              operation: iac
+              enabled: "${config.iac_scanning_enabled}"
+            continue_on_error: true
 
   - name: package
     display_name: PACKAGE
@@ -202,6 +226,7 @@ groups:
               registry_resource_id: "${config.registry_resource_id}"
               login_server: "${config.registry_login_server}"
               image_repository: "${config.registry_image_repository}"
+              component_id: "${config.component_id}"
             continue_on_error: false
       - name: trivy_image_vulnerability_scan
         display_name: Trivy Image Vulnerability Scan
@@ -247,6 +272,46 @@ groups:
               login_server: "${config.registry_login_server}"
               image_repository: "${config.registry_image_repository}"
             continue_on_error: false
+      - name: bind_sbom_evidence
+        display_name: Bind SBOM Evidence
+        steps:
+          - name: bind_sbom
+            display_name: Bind CycloneDX SBOM to Immutable Image
+            uses: supply-chain.evidence@1
+            with: {operation: sbom}
+            continue_on_error: true
+      - name: license_compliance
+        display_name: OSS License Compliance
+        steps:
+          - name: license_compliance
+            display_name: Evaluate Dependency Licenses
+            uses: supply-chain.evidence@1
+            with:
+              operation: licenses
+              allow: "${config.license_allow}"
+              deny: "${config.license_deny}"
+              review: "${config.license_review}"
+            continue_on_error: true
+      - name: provenance_attestation
+        display_name: Build Provenance
+        steps:
+          - name: provenance_attestation
+            display_name: Generate Digest-Bound Provenance
+            uses: supply-chain.evidence@1
+            with: {operation: provenance}
+            continue_on_error: true
+      - name: artifact_signing
+        display_name: Artifact Signing and Verification
+        steps:
+          - name: cosign_sign_verify
+            display_name: Cosign Keyless Sign and Verify
+            uses: supply-chain.evidence@1
+            with:
+              operation: sign
+              enabled: "${config.cosign_enabled}"
+              certificate_oidc_issuer: "${config.cosign_certificate_oidc_issuer}"
+              certificate_identity: "${config.cosign_certificate_identity}"
+            continue_on_error: true
 
   - name: dev
     display_name: DEV

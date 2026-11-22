@@ -37,6 +37,18 @@ _SCANNER_DEFAULTS: dict[str, str] = {
         r"(^|/)(\.sdlc|\.venv|venv|\.git|node_modules|alembic|docs|scripts)(/|$)"
     ),
     "trivy_severity": "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL",
+    "component_id": "",
+    "approved_technologies": "",
+    "license_allow": "",
+    "license_deny": "",
+    "license_review": "",
+    "cosign_certificate_oidc_issuer": "",
+    "cosign_certificate_identity": "",
+}
+
+_BOOLEAN_DEFAULTS: dict[str, bool] = {
+    "iac_scanning_enabled": False,
+    "cosign_enabled": False,
 }
 
 
@@ -44,7 +56,11 @@ class PipelineYamlResolver:
     """Parses the strict, shell-free pipeline.yaml contract."""
 
     def __init__(self, config_values: dict[str, Any]) -> None:
-        self._config_values = {**_SCANNER_DEFAULTS, **config_values}
+        self._config_values = {
+            **_SCANNER_DEFAULTS,
+            **_BOOLEAN_DEFAULTS,
+            **config_values,
+        }
 
     def resolve(self, config: PipelineConfigVersion) -> ResolvedPipelineDefinition:
         try:

@@ -318,6 +318,9 @@ def test_semantic_log_level_detects_errors_without_treating_stderr_as_error() ->
         ("CRITICAL scanner failure", "stdout", "FATAL"),
         ("DEBUG scanner setup", "stderr", "DEBUG"),
         ("SUCCESS scan completed", "stdout", "SUCCESS"),
+        ("8 failed, 23 passed, 7 skipped, 99 warnings", "stdout", "ERROR"),
+        ("23 passed, 0 failed", "stdout", "SUCCESS"),
+        ("FAILED tests/test_api.py::test_health", "stdout", "ERROR"),
         ("plain stdout output", "stdout", "INFO"),
         ("plain stderr progress", "stderr", "INFO"),
         ("sqlalchemy.exc.OperationalError", "stdout", "ERROR"),
@@ -328,6 +331,45 @@ def test_semantic_log_level_detects_errors_without_treating_stderr_as_error() ->
         assert classify_log_level(message, stream) == expected
 
     assert classify_log_level("collecting tests ...", "stderr") == "INFO"
+
+
+@pytest.mark.parametrize(
+    ("status", "exit_code", "summary", "expected_level"),
+    (
+        (ExecutionStatus.PASSED, 0, "23 passed, 7 skipped", "SUCCESS"),
+        (
+            ExecutionStatus.FAILED,
+            1,
+            "8 failed, 23 passed, 7 skipped, 99 warnings",
+            "ERROR",
+        ),
+    ),
+)
+def test_pytest_summary_level_preserves_step_outcome(
+    run_factory, status, exit_code, summary, expected_level
+) -> None:
+    run = run_factory()
+    stage = run.stages[0]
+    definition = replace(
+        run.resolved_definition.stages[0].steps[0], continue_on_error=True
+    )
+    step = replace(
+        stage.steps[0],
+        status=status,
+        exit_code=exit_code,
+        stdout=summary + "\n",
+        stderr="pytest diagnostic on stderr\n",
+    )
+
+    response = _step_run(step, definition)
+
+    assert response.status is status
+    assert response.exit_code == exit_code
+    assert response.continue_on_error is True
+    assert response.log_entries[0].message == summary
+    assert response.log_entries[0].level == expected_level
+    assert response.log_entries[1].stream == "stderr"
+    assert response.log_entries[1].level == "INFO"
 
 
 def test_step_api_logs_are_redacted_and_semantically_classified(run_factory) -> None:

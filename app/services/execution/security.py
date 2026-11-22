@@ -108,6 +108,12 @@ _ERROR_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 _WARNING_PATTERNS = re.compile(r"\b(?:warning|warn|deprecated)\b", re.IGNORECASE)
+_TEST_FAILURE_PATTERNS = re.compile(
+    r"(?:^\s*(?:failed|failures?)\b|"
+    r"(?<!\d)[1-9]\d*\s+(?:failed|errors?)\b|"
+    r"=+\s*(?:failures?|errors?)\s*=+)",
+    re.IGNORECASE,
+)
 _SUCCESS_PATTERNS = re.compile(r"\b(?:passed|success|succeeded|completed)\b", re.I)
 
 
@@ -119,6 +125,11 @@ def classify_log_level(message: str, stream: str = "stdout") -> str:
     if marker is not None:
         return _NORMALIZED_LEVELS[marker.group("level").upper()]
     if _ERROR_PATTERNS.search(message):
+        return "ERROR"
+    # Test runners commonly emit mixed summaries such as
+    # "8 failed, 23 passed" on stdout. A positive failure count must win over
+    # the success word so the summary is never presented as successful.
+    if _TEST_FAILURE_PATTERNS.search(message):
         return "ERROR"
     if _WARNING_PATTERNS.search(message):
         return "WARNING"

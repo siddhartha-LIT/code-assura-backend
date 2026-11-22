@@ -20,6 +20,12 @@ _REPORTS = {
     "npm_audit": ("npm-audit", ".sdlc/npm-audit.json"),
     "trivy_repository": ("Trivy", ".sdlc/trivy-repository.json"),
     "trivy_built_image": ("Trivy", ".sdlc/trivy-image.json"),
+    "trivy_iac": ("Trivy-IaC", ".sdlc/trivy-iac.json"),
+    "license_compliance": ("License", ".sdlc/license-compliance.json"),
+    "architecture_compliance": (
+        "Architecture",
+        ".sdlc/architecture-compliance.json",
+    ),
 }
 
 _FRAMEWORK_CONTROLS = {
@@ -115,6 +121,7 @@ class SecurityFindingStore(Protocol):
         policy_definition=None,
     ) -> None: ...
     def list_findings(self, pipeline_ids): ...
+    def list_findings_for_runs(self, run_ids): ...
     def list_scans(self, pipeline_ids): ...
     def list_gate_outcomes(self, pipeline_ids): ...
     def list_audit_events(self, pipeline_ids): ...
@@ -300,6 +307,59 @@ def normalize_security_report(
                         description=_text(vuln.get("Description"), title),
                     )
                 )
+            for finding in target.get("Misconfigurations") or []:
+                if not isinstance(finding, dict):
+                    continue
+                rule = _text(finding.get("ID"), "iac-misconfiguration")
+                title = _text(finding.get("Title"), rule)
+                items.append(
+                    _candidate(
+                        scanner,
+                        rule,
+                        title,
+                        finding.get("Severity"),
+                        location,
+                        description=_text(finding.get("Description"), title),
+                    )
+                )
+    elif step_id == "license_compliance" and isinstance(report, dict):
+        for dependency in report.get("dependencies", []):
+            if not isinstance(dependency, dict):
+                continue
+            decision = _text(dependency.get("decision")).upper()
+            if decision not in {"DENY", "REVIEW", "UNKNOWN"}:
+                continue
+            name = _text(dependency.get("name"), "dependency")
+            licenses = (
+                ", ".join(str(item) for item in dependency.get("licenses", []) if item)
+                or "unknown"
+            )
+            items.append(
+                _candidate(
+                    scanner,
+                    f"license-{decision.casefold()}",
+                    f"{decision.title()} license decision for {name}",
+                    "HIGH" if decision == "DENY" else "MEDIUM",
+                    _text(dependency.get("purl"), name),
+                    description=f"Normalized licenses: {licenses}",
+                )
+            )
+    elif step_id == "architecture_compliance" and isinstance(report, dict):
+        status = _text(report.get("status")).upper()
+        if status in {"FAIL", "REVIEW"}:
+            technology = _text(report.get("technology"), "unknown")
+            items.append(
+                _candidate(
+                    scanner,
+                    "approved-technology",
+                    "Technology requires architecture review",
+                    "HIGH" if status == "FAIL" else "MEDIUM",
+                    technology,
+                    description=(
+                        "Technology is not confirmed by the configured allowlist."
+                    ),
+                )
+            )
     # Several scanners can repeat the same advisory through multiple dependency
     # paths. Persist one occurrence per stable finding fingerprint for this step.
     return tuple({item.fingerprint: item for item in items}.values())
@@ -318,7 +378,7 @@ class SecurityIngestionService:
         result: CommandExecutionResult,
     ) -> None:
         report_definition = _REPORTS.get(step_id)
-        if report_definition is None:
+        if report_definition is None or result.skipped:
             return
         self._store.purge_scan_evidence(
             datetime.now(UTC) - timedelta(days=self._retention_days)
@@ -470,6 +530,48 @@ class SecurityQueryService:
             "limit": limit,
             "gate_outcomes": all_gates[offset : offset + limit],
             "audit_events": all_audit[offset : offset + limit],
+            "provenance": provenance,
+        }
+
+    def snapshot_for_runs(
+        self,
+        organization_id: UUID,
+        project_id: UUID,
+        run_ids: tuple[UUID, ...],
+    ) -> dict[str, Any]:
+        """Return tenant-authorized security evidence for exact release runs."""
+        projects, _ = self._projects.list_for_organization(organization_id, 0, 1000)
+        projects = tuple(item for item in projects if item.id == project_id)
+        pipeline_ids = tuple(
+            pipeline.id
+            for project in projects
+            for pipeline in self._pipelines.list_by_project(project.id, 0, 1000)[0]
+        )
+        allowed_runs = set(run_ids)
+        scans = tuple(
+            item
+            for item in self._store.list_scans(pipeline_ids)
+            if item.run_id in allowed_runs
+        )
+        authorized_runs = tuple(sorted({item.run_id for item in scans}, key=str))
+        findings = self._store.list_findings_for_runs(authorized_runs)
+        provenance = {}
+        if self._runs is not None:
+            for run_id in authorized_runs:
+                try:
+                    run = self._runs.get(run_id)
+                except (EntityNotFoundError, KeyError, LookupError):
+                    continue
+                provenance[run_id] = {
+                    "commit_sha": run.source_commit,
+                    "image_digest": run.output_values().get("image_digest"),
+                }
+        return {
+            "generated_at": datetime.now(UTC),
+            "scans": scans,
+            "scans_total": len(scans),
+            "findings": findings,
+            "findings_total": len(findings),
             "provenance": provenance,
         }
 

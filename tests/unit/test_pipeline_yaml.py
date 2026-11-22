@@ -325,6 +325,10 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
         "generate_image_metadata",
         "push_image_acr",
         "capture_immutable_image_digest",
+        "bind_sbom_evidence",
+        "license_compliance",
+        "provenance_attestation",
+        "artifact_signing",
     ]
     build = package.stages[0].steps[0].operation
     scan = package.stages[1].steps[0].operation
@@ -374,6 +378,12 @@ def test_backend_python_template_has_final_groups_and_release_order() -> None:
         "pip_audit",
         "trivy_repository",
         "trivy_built_image",
+        "architecture_compliance",
+        "trivy_iac",
+        "bind_sbom",
+        "license_compliance",
+        "provenance_attestation",
+        "cosign_sign_verify",
     }
     steps = {
         step.step_id: step
@@ -461,6 +471,7 @@ def test_frontend_react_template_has_expected_stages_and_shared_delivery() -> No
         "semgrep_sast",
         "npm_audit_dependency_scan",
         "trivy_repository_scan",
+        "iac_security_scan",
     ]
     steps = {
         step.step_id: step
@@ -482,13 +493,15 @@ def test_frontend_react_template_has_expected_stages_and_shared_delivery() -> No
     assert steps["eslint_check"].continue_on_error is True
     assert steps["typescript_check"].continue_on_error is True
     assert steps["npm_test_coverage"].continue_on_error is True
+    assert (
+        "ORVION_COVERAGE_THRESHOLD",
+        "0",
+    ) in steps["npm_test_coverage"].operation.environment
     assert isinstance(
         steps["build_application_image"].operation, BuiltInActionReference
     )
     assert steps["build_application_image"].operation.reference == "container.build@1"
-    assert isinstance(
-        steps["deploy_immutable_image"].operation, BuiltInActionReference
-    )
+    assert isinstance(steps["deploy_immutable_image"].operation, BuiltInActionReference)
     assert (
         steps["deploy_immutable_image"].operation.reference
         == "azure.container-app.deploy@1"
@@ -734,6 +747,7 @@ def test_nested_dockerfile_directory_resolves_validation_and_build() -> None:
     assert isinstance(pytest_command, ContainerCommand)
     assert pytest_command.working_directory == "services/orders"
     assert "--junitxml=/workspace/.sdlc/junit.xml" in pytest_command.argv
+    assert ("ORVION_COVERAGE_THRESHOLD", "0") in pytest_command.environment
     build = steps["build_application_image"].operation
     assert isinstance(build, BuiltInActionReference)
     assert {
