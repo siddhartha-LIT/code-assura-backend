@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -10,6 +10,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 
 from app.core.exceptions import EntityNotFoundError, OperationNotReadyError
+from app.domain.governance import PolicyDecision
 from app.models.performance import (
     PerformanceConfigurationModel,
     PerformanceExecutionModel,
@@ -27,10 +28,16 @@ class PerformanceService:
         *,
         allowed_hosts: tuple[str, ...],
         log_limit: int = 262_144,
+        evidence_max_age_seconds: int = 604_800,
     ) -> None:
         self._sessions = session_factory
         self._allowed_hosts = {item.casefold() for item in allowed_hosts}
         self._log_limit = log_limit
+        self._evidence_max_age = timedelta(seconds=evidence_max_age_seconds)
+        self._release_source = None
+
+    def bind_release_source(self, release_source) -> None:
+        self._release_source = release_source
 
     def create_configuration(self, organization_id, project_id, user_id, payload):
         with self._sessions() as session:
@@ -99,7 +106,7 @@ class PerformanceService:
             ).all()
             return list(rows), total
 
-    def enqueue(self, organization_id, project_id, configuration_id):
+    def enqueue(self, organization_id, project_id, configuration_id, binding=None):
         with self._sessions() as session:
             config = session.scalar(
                 select(PerformanceConfigurationModel).where(
@@ -111,6 +118,9 @@ class PerformanceService:
             if config is None:
                 raise EntityNotFoundError("performance configuration", configuration_id)
             self._validate_target(config.target_url)
+            bound = self._validate_release_binding(
+                organization_id, project_id, config, binding
+            )
             snapshot = {
                 "environment": config.environment,
                 "engine": config.engine,
@@ -121,12 +131,30 @@ class PerformanceService:
                 "thresholds": config.thresholds,
                 "blocking": config.blocking,
                 "approval_required": config.approval_required,
+                "release_binding": (
+                    {
+                        "release_bundle_id": str(binding.release_bundle_id),
+                        "component_id": str(binding.component_id),
+                        "environment": bound["environment"],
+                        "artifact_digest": binding.artifact_digest,
+                    }
+                    if binding is not None
+                    else None
+                ),
             }
             row = PerformanceExecutionModel(
                 id=uuid4(),
                 organization_id=organization_id,
                 project_id=str(project_id),
                 configuration_id=config.id,
+                release_bundle_id=(
+                    binding.release_bundle_id if binding is not None else None
+                ),
+                component_id=binding.component_id if binding is not None else None,
+                environment=bound["environment"] if bound is not None else None,
+                artifact_digest=(
+                    binding.artifact_digest if binding is not None else None
+                ),
                 configuration_snapshot=snapshot,
                 status="AWAITING_APPROVAL" if config.approval_required else "QUEUED",
                 metrics={},
@@ -139,6 +167,151 @@ class PerformanceService:
             session.commit()
             session.refresh(row)
             return row
+
+    def readiness_for_release(
+        self, organization_id, project_id, bundle_id, environment, components
+    ):
+        """Resolve only fresh, successful evidence bound to the exact bundle."""
+        bundle = self._bundle(organization_id, project_id, bundle_id)
+        if bundle is None:
+            return (
+                PolicyDecision.UNAVAILABLE,
+                "GOV_READINESS_PERFORMANCE_RELEASE_UNAVAILABLE",
+                (),
+            )
+        expected = {
+            item.component_id: item.image_digest.removeprefix("sha256:")
+            for item in bundle.items
+            if item.component_id in components
+        }
+        if set(expected) != set(components):
+            return (
+                PolicyDecision.UNAVAILABLE,
+                "GOV_READINESS_PERFORMANCE_COMPONENT_MISMATCH",
+                (),
+            )
+        canonical_environment = self._canonical_environment(environment)
+        cutoff = datetime.now(UTC) - self._evidence_max_age
+        references = []
+        with self._sessions() as session:
+            for component_id, digest in expected.items():
+                rows = session.scalars(
+                    select(PerformanceExecutionModel)
+                    .where(
+                        PerformanceExecutionModel.organization_id == organization_id,
+                        PerformanceExecutionModel.project_id == str(project_id),
+                        PerformanceExecutionModel.release_bundle_id == bundle_id,
+                        PerformanceExecutionModel.component_id == component_id,
+                        PerformanceExecutionModel.environment == canonical_environment,
+                        PerformanceExecutionModel.artifact_digest == digest,
+                    )
+                    .order_by(PerformanceExecutionModel.created_at.desc())
+                ).all()
+                if not rows:
+                    return (
+                        PolicyDecision.UNAVAILABLE,
+                        "GOV_READINESS_PERFORMANCE_EVIDENCE_UNAVAILABLE",
+                        tuple(references),
+                    )
+                latest = rows[0]
+                references.append(f"performance-execution:{latest.id}")
+                if (
+                    latest.finished_at is None
+                    or self._as_utc(latest.finished_at) < cutoff
+                    or self._as_utc(latest.finished_at)
+                    < self._as_utc(bundle.created_at)
+                ):
+                    return (
+                        PolicyDecision.UNAVAILABLE,
+                        "GOV_READINESS_PERFORMANCE_EVIDENCE_UNAVAILABLE",
+                        tuple(references),
+                    )
+                if latest.status != "PASSED":
+                    return (
+                        PolicyDecision.FAIL,
+                        "GOV_READINESS_PERFORMANCE_FAILED",
+                        tuple(references),
+                    )
+        return (
+            PolicyDecision.PASS,
+            "GOV_READINESS_PERFORMANCE_PASSED",
+            tuple(references),
+        )
+
+    def _validate_release_binding(
+        self, organization_id, project_id, config, binding
+    ):
+        if binding is None:
+            return None
+        bundle = self._bundle(
+            organization_id, project_id, binding.release_bundle_id
+        )
+        if bundle is None:
+            raise EntityNotFoundError(
+                "project release bundle", binding.release_bundle_id
+            )
+        environment = self._canonical_environment(binding.environment)
+        if environment != self._canonical_environment(config.environment):
+            raise OperationNotReadyError(
+                "performance environment does not match its configuration"
+            )
+        item = next(
+            (
+                item
+                for item in bundle.items
+                if item.component_id == binding.component_id
+            ),
+            None,
+        )
+        if item is None:
+            raise OperationNotReadyError(
+                "performance component is not part of the release bundle"
+            )
+        if item.image_digest.removeprefix("sha256:") != binding.artifact_digest:
+            raise OperationNotReadyError(
+                "performance artifact digest does not match the release bundle"
+            )
+        configurations = self._release_source.list_configurations(
+            organization_id, project_id
+        )
+        active = configurations[0] if configurations else None
+        if (
+            active is None
+            or binding.component_id not in active.component_ids
+            or not any(
+                self._canonical_environment(value) == environment
+                for value in active.environments
+            )
+        ):
+            raise OperationNotReadyError(
+                "performance subject is not selected in an active CD configuration"
+            )
+        return {"environment": environment}
+
+    def _bundle(self, organization_id, project_id, bundle_id):
+        if self._release_source is None:
+            return None
+        return next(
+            (
+                item
+                for item in self._release_source.list_bundles(
+                    organization_id, project_id
+                )
+                if item.id == bundle_id
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _canonical_environment(value) -> str:
+        raw = getattr(value, "value", value)
+        return str(raw).strip().casefold().replace("-", "_")
+
+    @staticmethod
+    def _as_utc(value: datetime) -> datetime:
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
 
     def approve(self, organization_id, project_id, execution_id, user_id):
         with self._sessions() as session:

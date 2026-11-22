@@ -70,12 +70,26 @@ class PerformanceExecutionModel(Base):
             "project_id",
             "created_at",
         ),
+        Index(
+            "ix_performance_executions_release_evidence",
+            "organization_id",
+            "project_id",
+            "release_bundle_id",
+            "component_id",
+            "environment",
+            "artifact_digest",
+            "created_at",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True)
     organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
     project_id: Mapped[str] = mapped_column(String(36), nullable=False)
     configuration_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    release_bundle_id: Mapped[UUID | None] = mapped_column(Uuid)
+    component_id: Mapped[UUID | None] = mapped_column(Uuid)
+    environment: Mapped[str | None] = mapped_column(String(64))
+    artifact_digest: Mapped[str | None] = mapped_column(String(64))
     configuration_snapshot: Mapped[dict] = mapped_column(JSON, nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     approved_by_user_id: Mapped[UUID | None] = mapped_column(Uuid)

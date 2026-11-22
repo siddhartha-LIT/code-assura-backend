@@ -45,6 +45,10 @@ class PerformanceExecutionResponse(BaseModel):
     id: UUID
     project_id: UUID
     configuration_id: UUID
+    release_bundle_id: UUID | None
+    component_id: UUID | None
+    environment: str | None
+    artifact_digest: str | None
     status: str
     metrics: dict
     threshold_results: list[dict]
@@ -55,3 +59,10 @@ class PerformanceExecutionResponse(BaseModel):
     created_at: datetime
     started_at: datetime | None
     finished_at: datetime | None
+
+
+class PerformanceExecutionWrite(BaseModel):
+    release_bundle_id: UUID
+    component_id: UUID
+    environment: str = Field(min_length=1, max_length=64)
+    artifact_digest: str = Field(pattern=r"^[0-9a-f]{64}$")

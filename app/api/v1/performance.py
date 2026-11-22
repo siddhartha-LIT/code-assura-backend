@@ -16,6 +16,7 @@ from app.schemas.performance import (
     PerformanceConfigurationResponse,
     PerformanceConfigurationWrite,
     PerformanceExecutionResponse,
+    PerformanceExecutionWrite,
 )
 
 router = APIRouter(prefix="/projects/{project_id}/performance", tags=["performance"])
@@ -54,6 +55,10 @@ def _execution(row):
         id=row.id,
         project_id=UUID(row.project_id),
         configuration_id=row.configuration_id,
+        release_bundle_id=row.release_bundle_id,
+        component_id=row.component_id,
+        environment=row.environment,
+        artifact_digest=row.artifact_digest,
         status=row.status,
         metrics=row.metrics or {},
         threshold_results=row.threshold_results or [],
@@ -113,11 +118,12 @@ def enqueue_execution(
     configuration_id: UUID,
     container: Annotated[ApplicationContainer, Depends(get_container)],
     principal: Annotated[AuthenticatedPrincipal, Depends(require_pipeline_execute)],
+    payload: PerformanceExecutionWrite | None = None,
 ):
     container.projects.get_for_organization(project_id, principal.organization_id)
     return _execution(
         _service(container).enqueue(
-            principal.organization_id, project_id, configuration_id
+            principal.organization_id, project_id, configuration_id, payload
         )
     )
 
