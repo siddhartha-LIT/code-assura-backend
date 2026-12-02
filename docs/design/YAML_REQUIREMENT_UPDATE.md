@@ -1,3 +1,9 @@
+# YAML requirement update (historical)
+
+> This is an original design instruction, not the current YAML capability
+> inventory. See [current status](../CURRENT_STATUS.md) and the backend-owned
+> templates in `app/templates/`.
+
 Important design update before implementation.
 
 Do NOT rewrite BACKEND_PHASE1_DESIGN.md from scratch.

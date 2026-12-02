@@ -281,8 +281,8 @@ Wait until both containers are healthy. Apply migrations once for a fresh
 database, and again only after pulling a revision that contains new migrations:
 
 ```powershell
-conda run -n sdlc-backend-py312 python -m alembic upgrade head
-conda run -n sdlc-backend-py312 python -m alembic current
+conda run -n sdlc-backend-py312 python -m alembic.config upgrade head
+conda run -n sdlc-backend-py312 python -m alembic.config current
 ```
 
 Do not run migrations for an ordinary laptop restart. Do not use

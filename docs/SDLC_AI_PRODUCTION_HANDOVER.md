@@ -1,8 +1,15 @@
 # SDLC AI production handover
 
+> **Historical snapshot (11 October 2026).** The implementation and blocker
+> table below predates OIDC/IAM APIs, the durable execution queue, and the
+> CodeAssura Azure DEV deployment. It is not a current production readiness
+> assessment. See [current status](CURRENT_STATUS.md). Azure DEV deployment
+> alone does not establish production readiness.
+
 Last reviewed: 2026-10-11
 
-This document describes the current implementation, the verified deployment gates, and the decisions that still block production. Status labels mean:
+This document records the implementation, deployment gates, and decisions as
+reviewed on the date above. Status labels mean:
 
 - **IMPLEMENTED**: present in source.
 - **TESTED**: exercised during the current production-completion review.
@@ -60,7 +67,7 @@ The run page preserves the existing overview, group/stage cards, manual selectio
 
 ## Database schema and migration chain
 
-Alembic has one current head: `f4c9a1e27b63`.
+At the 11 October 2026 review, Alembic had one head: `f4c9a1e27b63`.
 
 Relevant tail:
 
@@ -87,7 +94,7 @@ Do not run this until an operator approves the maintenance window.
 3. Review generated SQL and the migration source, especially the new foreign keys/indexes.
 4. Create a PostgreSQL backup outside the database volume, verify the backup can be listed/read, and record its checksum and retention location.
 5. Run `alembic upgrade head` once with the migration identity.
-6. Confirm `alembic current` is `f4c9a1e27b63`, inspect constraints/indexes, start the matching backend image, and require `/ready` to return 200.
+6. For that historical review, confirm `alembic current` is `f4c9a1e27b63`, inspect constraints/indexes, start the matching backend image, and require `/ready` to return 200. For a current deployment, derive the expected revision from the matching source image.
 7. Run API/log smoke tests before re-enabling pipeline starts.
 
 Rollback is restore-oriented. The `f4c9a1e27b63` downgrade drops append-only rows and counters, so do not downgrade a database containing new logs unless data loss is explicitly accepted. Prefer rolling the application forward; if rollback is mandatory, stop writers and restore the verified backup together with the matching application image.
@@ -200,7 +207,7 @@ Operational work still required: structured JSON log policy/correlation IDs, met
 
 - Backend non-PostgreSQL suite: **234 passed**.
 - Focused schema/readiness/error tests: **8 passed**.
-- Isolated PostgreSQL migration: base through `f4c9a1e27b63` succeeded; current head confirmed.
+- Isolated PostgreSQL migration at that review: base through `f4c9a1e27b63` succeeded; that review's head was confirmed.
 - Real PostgreSQL integration: **4 passed** against an isolated disposable PostgreSQL 18 database for concurrent writers, stable retry IDs/rollback, cursor pagination, run/step isolation, and terminal cancellation flush.
 - Frontend TypeScript: passed.
 - Frontend Vite production build: passed.

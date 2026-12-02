@@ -1,5 +1,10 @@
 # Azure isolated runner pilot prerequisites
 
+> **Scope note (2 December 2026):** The CodeAssura backend and frontend have
+> ready Azure DEV Container App revisions. That does not establish that a
+> dedicated isolated pipeline runner, Job, ACR Task, or artifact boundary
+> exists. See [current status](CURRENT_STATUS.md).
+
 This is an infrastructure checklist, not a provisioning script. No tenant
 workload is authorized until every control has been reviewed in a dedicated
 non-production subscription/resource group.

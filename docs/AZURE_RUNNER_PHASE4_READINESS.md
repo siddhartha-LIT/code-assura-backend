@@ -1,5 +1,12 @@
 # Azure runner Phase 4 readiness
 
+> **Historical assessment (21 October 2026).** This record concerns the
+> isolated Azure *pipeline runner*, not the CodeAssura backend/frontend
+> Container Apps. Those DEV apps are deployed as of the
+> [2 December 2026 status review](CURRENT_STATUS.md). Their presence does not
+> verify an isolated runner or that this assessment's resource inventory is
+> still current.
+
 Assessment date: 2026-10-21 (Asia/Calcutta)
 
 This is a read-only readiness record. It does not approve, provision, update,

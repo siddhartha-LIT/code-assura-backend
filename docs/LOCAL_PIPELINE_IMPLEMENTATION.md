@@ -1,8 +1,14 @@
 # Local SDLC Pipeline Implementation
 
+> **Implementation history.** This explains the original local flow. Current
+> manual and webhook runs enqueue durable execution jobs; the selected worker
+> provider executes them. Some "current E2E" settings and frontend polling
+> descriptions below reflect the earlier validation period. See
+> [current status](CURRENT_STATUS.md) and `app/api/v1/runs.py`.
+
 ## Code change
 
-`POST /api/v1/pipelines/{pipeline_id}/local-runs` is the manual entry point. It loads the repository and Python component configuration, resolves the branch to an exact commit SHA, reads commit metadata, selects `app/templates/python-pipeline.yaml`, publishes an immutable resolved definition, creates one `PipelineRun`, and schedules the existing execution engine. It does not request `pipeline.yaml` from the application repository.
+`POST /api/v1/pipelines/{pipeline_id}/local-runs` is the manual entry point. It loads the repository and component configuration, resolves the branch to an exact commit SHA, reads commit metadata, selects a backend-owned pipeline template, publishes an immutable resolved definition, creates one `PipelineRun`, and enqueues a durable execution job. It does not request `pipeline.yaml` from the application repository.
 
 The backend-owned Python template resolves the configured runtime and contains `SOURCE`, `VALIDATE`, `BUILD`, `TEST`, `SECURITY`, `PACKAGE`, and `DEV`. Pipeline identity remains in the Pipeline database record.
 

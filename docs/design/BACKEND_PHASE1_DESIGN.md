@@ -1,5 +1,9 @@
 # Backend Phase-1 Design
 
+> **Historical design baseline.** This proposal predates the implemented
+> backend and the CodeAssura Azure DEV deployment. Its approval and gap
+> statements are not current status. See [current status](../CURRENT_STATUS.md).
+
 Status: design baseline awaiting approval for coding. Source: approved `BACKEND_REQUIREMENTS_REVIEW.md` plus the confirmed decisions in this task. This document does not select any unapproved infrastructure technology.
 
 ## Fixed scope and explicit exclusions

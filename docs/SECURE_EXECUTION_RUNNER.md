@@ -1,5 +1,10 @@
 # Secure execution runner prerequisites
 
+> **Source and deployment scope (2 December 2026):**
+> `EXECUTION_RUNNER_PROVIDER` also defaults to `DISABLED` in `.env.example`.
+> CodeAssura backend/frontend Azure DEV deployment does not verify a live
+> isolated pipeline runner. See [current status](CURRENT_STATUS.md).
+
 The durable queue is the control plane. `ExistingEngineRunner` is a compatibility
 adapter and is not a tenant-isolation boundary. Worker startup therefore defaults
 to `EXECUTION_RUNNER_MODE=disabled`; there is no automatic host fallback.

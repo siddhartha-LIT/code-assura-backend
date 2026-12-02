@@ -1,5 +1,11 @@
 # Phase 5 authentication rollout readiness
 
+> **Historical inventory (18 October 2026).** Project counts, ownership state,
+> and the statement that organization switching is absent must not be used as
+> current facts. The backend now has workspace selection and organization
+> switching routes. Re-run the inventory against the intended database before
+> any rollout decision; see [current status](CURRENT_STATUS.md).
+
 Generated from a read-only local database inventory on 2026-10-18. No ownership was assigned. Every proposed owner remains **operator review required**.
 
 ## Legacy ownership inventory

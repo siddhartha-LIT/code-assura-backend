@@ -1,194 +1,52 @@
-# DevSecOps Platform Backend
+﻿# CodeAssura backend
 
-FastAPI backend for the DevSecOps platform. It stores projects and pipeline
-configuration, integrates with GitHub and Bitbucket, resolves immutable
-pipeline definitions, executes CI steps in Docker, publishes images to Azure
-Container Registry, and deploys the resulting digest to Azure Container Apps.
+FastAPI control plane for projects, source repositories, CI/CD pipelines, security evidence, delivery, governance, and identity. Pipeline definitions are owned by this backend. PostgreSQL holds application state; Azure integrations publish images and deploy immutable digests to Container Apps.
 
-> Start here if different machines show different pipeline stages:
-> [Current state and team setup](docs/CURRENT_STATE_AND_TEAM_SETUP.md).
-> It covers both the backend and the adjacent frontend repository, the exact
-> branch requirements, database/run immutability, known strengths and gaps,
-> and the steps needed to reproduce the full pipeline.
+**Current reference:** [Backend and Azure DEV status](docs/CURRENT_STATUS.md), reviewed 2 December 2026. Azure has ready CodeAssura DEV backend and frontend revisions. The live image-to-Git-commit mapping, production readiness, and runtime feature flags have not been verified.
 
-## Current implemented flow
+## Source architecture
 
-```text
-Project
-  -> Pipeline
-  -> Component and runtime configuration
-  -> Encrypted Git credential and validated repository
-  -> Manual or GitHub-triggered run
-  -> Exact commit resolution and checkout
-  -> Backend-owned Python pipeline
-  -> Docker-based validation, build, test and security scanning
-  -> Docker image build and ACR publication
-  -> Immutable digest deployment to Azure Container Apps DEV
-```
+- API routes: `app/api/v1/router.py`; browser auth: `app/auth/` and `app/auth/routes.py`.
+- PostgreSQL schemas: `oltp`, `scm`, `identity`, and `integrations`, managed by one Alembic history.
+- Pipeline templates: `app/templates/python-pipeline.yaml` and `app/templates/react-pipeline.yaml`.
+- A manual run starts with `POST /api/v1/pipelines/{pipeline_id}/local-runs`. It resolves source and configuration, creates a run, and enqueues a durable execution job. Webhooks use the same queue path.
+- An explicitly configured worker provider executes queued jobs. `EXECUTION_RUNNER_PROVIDER=DISABLED` is the example default; `LOCAL_DOCKER` and Azure runner implementations exist with separate prerequisites.
+- Project delivery supports environment bindings, approvals, QA evidence, promotion, and rollback in source. Runtime use depends on configured resources and gates.
+- OIDC sessions, organization invitations and selection, identity APIs, and scoped access exist. Authentication and optional throttling or demo auth are controlled by environment settings.
 
-The backend-owned Python definition is
-[`app/templates/python-pipeline.yaml`](app/templates/python-pipeline.yaml). Its
-groups are:
+## Local development
 
-```text
-SOURCE -> VALIDATE -> BUILD -> TEST -> SECURITY -> PACKAGE -> DEV
-```
-
-The normal manual entry point is:
-
-```http
-POST /api/v1/pipelines/{pipeline_id}/local-runs
-```
-
-Do not publish the former one-step `Build` placeholder from the frontend. That
-creates an immutable Build-only configuration and is the reason older runs
-show only one section.
-
-## Architecture
-
-```text
-FastAPI routes
-    -> application services
-    -> framework-free domain rules
-    -> repository ports and CRUD adapters
-    -> PostgreSQL or in-memory storage
-
-Pipeline execution
-    -> exact Git SHA checkout
-    -> per-run workspace
-    -> Docker container commands or registered platform actions
-    -> persisted run/stage/step checkpoints and logs
-```
-
-| Area | Implementation |
-| --- | --- |
-| API | FastAPI and Pydantic v2 |
-| Primary persistence | PostgreSQL, schemas `oltp` and `scm` |
-| ORM and migrations | SQLAlchemy 2 and Alembic |
-| Git integration | GitHub and Bitbucket through `httpx` |
-| Secret storage | Fernet encryption for repository credentials |
-| CI runner | Docker containers using an isolated run workspace |
-| Image publication | Docker and Azure CLI to ACR |
-| DEV deployment | Azure Container Apps |
-| Analytics | ClickHouse schema setup exists; runtime ingestion is not wired |
-
-Service composition is in `app/core/container.py`. `USE_DATABASE=true` selects
-PostgreSQL; `USE_DATABASE=false` selects volatile in-memory repositories.
-
-## Repository layout
-
-```text
-DevSecOps-Backend/
-|-- alembic/                 migrations for the oltp and scm schemas
-|-- app/
-|   |-- api/                 health and versioned HTTP routes
-|   |-- core/                settings, DI, security and error handling
-|   |-- crud/                PostgreSQL and in-memory repositories
-|   |-- domain/              entities, DAG validation and run state rules
-|   |-- models/              SQLAlchemy models
-|   |-- schemas/             API request and response models
-|   |-- services/            configuration, Git, execution and artifacts
-|   `-- templates/           backend-owned pipeline YAML
-|-- docs/                    architecture and integration documentation
-|-- scripts/                 local run and database setup helpers
-|-- tests/                   contract, repository, task and unit tests
-|-- docker-compose.yml       PostgreSQL, ClickHouse, migrations and API
-`-- Dockerfile               backend plus Docker/Git/Azure CLI tooling
-```
-
-## Local setup
-
-For the complete Windows workstation setup—including exact prerequisites,
-databases, OIDC/Azure configuration, frontend, durable pipeline worker, daily
-restart procedure, verification, and troubleshooting—see
-[`DEVELOPER_LOCAL_RUNBOOK.md`](docs/DEVELOPER_LOCAL_RUNBOOK.md).
-
-Create `.env` from `.env.example` and set a stable Fernet key:
+See the [Windows developer runbook](docs/DEVELOPER_LOCAL_RUNBOOK.md) for the full setup, database, frontend, worker, and Azure CLI steps. A minimal backend setup is:
 
 ```powershell
 Copy-Item .env.example .env
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
-```
-
-Place the generated value in `CREDENTIAL_ENCRYPTION_KEY`. Losing or replacing
-the key makes existing stored Git credentials unreadable.
-
-### Docker Compose
-
-```powershell
-docker compose up --build
-```
-
-This starts PostgreSQL, ClickHouse, the one-shot Alembic migration service, and
-the backend at `http://localhost:8000`. Swagger is available at
-`http://localhost:8000/docs`.
-
-The runner requires access to the Docker daemon. Compose mounts the host Docker
-socket and the named pipeline-workspace volume into the backend container.
-
-### Native process
-
-```powershell
 python -m pip install -r requirements.txt
 docker compose up -d oltp-db olap-db
-alembic upgrade head
+python -m alembic.config upgrade head
 python scripts/run_local.py
 ```
 
-The adjacent frontend expects the backend on port `8000` and proxies `/api`
-and `/health` through Vite.
+Set a stable `CREDENTIAL_ENCRYPTION_KEY` in `.env` before starting. Never commit `.env`, credentials, or local database backups. The example worker provider is disabled; configure and run a worker separately to execute pipelines. For containerized API startup, use `docker compose up --build` after configuring `.env`.
 
-## Required configuration for the full DEV path
-
-Repository configuration requires `CREDENTIAL_ENCRYPTION_KEY`. ACR publication
-and Azure Container Apps deployment additionally require:
-
-```text
-ACR_LOGIN_SERVER
-ACR_REPOSITORY
-AZURE_RESOURCE_GROUP
-AZURE_CONTAINER_APP_NAME
-APPLICATION_HEALTH_URL        optional
-```
-
-Authentication is taken from the existing Azure CLI or managed identity and
-the Docker credential store. Registry passwords must not be placed in pipeline
-YAML.
-
-## Tests and lint
+## Verification
 
 ```powershell
+python -m alembic.config heads
 python -m pytest -q
 ruff check .
 ruff format --check .
 ```
 
-The audited machine's default Conda interpreter did not have `pytest`
-installed, so install `requirements.txt` or activate the project environment
-before running verification.
-
-## Important current limitations
-
-- Application authentication and authorization are not implemented.
-- Runs use in-process FastAPI background tasks, not a durable worker queue.
-- Only Python has a backend-owned executable pipeline template.
-- QA, UAT and PROD promotion are not implemented; deployment ends at DEV.
-- Several test and security steps are deliberately non-blocking through
-  `continue_on_error`.
-- ClickHouse tables can be created, but the API does not ingest analytics.
-- Mounting the Docker socket gives the backend significant host privilege; do
-  not expose this development deployment to untrusted users.
+Run tests with the project Python environment. Database integration tests require an isolated disposable database, not a live deployment database.
 
 ## Documentation
 
-- [Adding pipeline groups, stages and steps](docs/ADDING_PIPELINE_STAGES.md) -
-  end-to-end extension flow, examples, affected files, tests and rollout
-- [Current state and team setup](docs/CURRENT_STATE_AND_TEAM_SETUP.md) - source
-  of truth for cross-repository setup and output parity
-- [Local pipeline implementation](docs/LOCAL_PIPELINE_IMPLEMENTATION.md) -
-  detailed execution behavior
+- [Current source and Azure DEV status](docs/CURRENT_STATUS.md)
 - [Architecture](docs/architecture.md)
-- [Pipelines module](docs/pipelines_module.md)
-- [Repositories module](docs/repositories_module.md)
-- [Frontend API integration](docs/FRONTEND_API_INTEGRATION.md) - broad endpoint
-  reference; sections describing the former Build-only workflow are historical
+- [Local setup](docs/DEVELOPER_LOCAL_RUNBOOK.md)
+- [Pipeline extension guide](docs/ADDING_PIPELINE_STAGES.md)
+- [Pipeline implementation](docs/LOCAL_PIPELINE_IMPLEMENTATION.md)
+- [Observability](docs/OBSERVABILITY.md)
+- [Frontend API reference](docs/FRONTEND_API_INTEGRATION.md) (contains historical examples)
+
+Dated audits, handoffs, and design plans under `docs/` record their original review dates. They are not live deployment status reports.

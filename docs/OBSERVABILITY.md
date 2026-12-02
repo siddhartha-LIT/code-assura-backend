@@ -1,5 +1,10 @@
 # Orvion observability deployment
 
+> **Deployment scope (2 December 2026):** CodeAssura DEV backend/frontend
+> Container Apps are deployed. This document describes the local observability
+> overlay and a proposed private Azure OSS stack; the Azure stack was not
+> verified in the [current status review](CURRENT_STATUS.md).
+
 ## Local Docker
 
 The observability overlay adds self-hosted Prometheus, Grafana OSS, an

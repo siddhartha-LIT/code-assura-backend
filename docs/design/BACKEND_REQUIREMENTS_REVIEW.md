@@ -1,5 +1,9 @@
 # Backend Requirements Review
 
+> **Historical requirements review.** Frontend and backend observations below
+> describe the original review, not the implemented system. See
+> [current status](../CURRENT_STATUS.md).
+
 Scope: analysis only. Reviewed `E:\SDLC-Frontend` source/configuration and `DevSecOps_Platform_Backend_Handoff_v1_Azure_Container_Apps.docx`. No backend, integration, template, Dockerfile, or frontend implementation was created.
 
 ## 1. What the frontend currently represents

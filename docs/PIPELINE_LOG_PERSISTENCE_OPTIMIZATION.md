@@ -1,5 +1,11 @@
 # Pipeline Log Persistence and Operations
 
+> **Implementation record (11 October 2026), reviewed 2 December 2026.**
+> The log storage design remains relevant, but its original rollout revision
+> and unauthenticated-API assumptions below have been superseded. Current run
+> log routes use session and tenant authorization; see
+> [current status](CURRENT_STATUS.md) and `app/auth/dependencies.py`.
+
 ## Architecture
 
 ```text
@@ -94,11 +100,9 @@ GET /api/v1/runs/{run_id}/logs
 
 Results contain `entries`, `next_sequence`, and `has_more`. Records are ordered
 by `run_sequence > after_sequence`. Run existence and optional step ownership
-are checked, preventing cross-run step reads. The current backend has no user,
-project, or tenant authorization policy on any API route. The cursor route must
-not be considered tenant-safe until the platform-wide authentication and
-project-access policy is implemented and applied consistently to all run and
-artifact routes; a cursor-only header check would not be an acceptable substitute.
+are checked, preventing cross-run step reads. Current routes also require an
+authenticated principal and authorized run/log access. Keep tenant checks on
+the full run and artifact API surface when changing this cursor route.
 
 ## Migration and rollback
 
@@ -110,7 +114,8 @@ not rewrite or delete historical output.
 Controlled rollout:
 
 1. verify a backup, stop scheduling, and drain active runs;
-2. confirm `alembic heads` reports only `f4c9a1e27b63`;
+2. confirm `alembic heads` reports the expected head for the deployed source
+   (the original 2026-10-11 rollout head was `f4c9a1e27b63`);
 3. review SQL, then run `alembic upgrade head` through the migration job;
 4. verify constraints/indexes and execute one canary pipeline;
 5. monitor retries, lock waits, WAL, cursor latency, and quota markers;
@@ -195,7 +200,8 @@ ACR/Azure destinations are runner settings, not YAML credentials. Publication
 must produce an immutable digest before DEV; missing config/output fails
 visibly and normal dependency semantics block unsafe promotion.
 
-Remaining limitations: the pre-commit hard-kill window, synchronous SQL commit
-inside the execution loop, no retention/deletion job, missing platform-wide
-authentication/tenant authorization, and buffer metrics still need connection
-to the deployment telemetry backend.
+At the original review, remaining limitations included the pre-commit hard-kill
+window, synchronous SQL commit inside the execution loop, no retention/deletion
+job, and buffer metrics not connected to deployment telemetry. Authentication
+and tenant authorization were subsequently added in source; reassess other
+items against the current implementation before treating them as open gaps.

@@ -1,5 +1,9 @@
 # Task 2 Frontend/Backend Delta and Implementation Plan
 
+> **Historical implementation plan.** Git revisions, UI gaps, and decisions
+> below belong to the Task 2 baseline. See
+> [current status](../CURRENT_STATUS.md) for later backend and Azure DEV facts.
+
 ## Review baseline
 
 - Frontend `dev` was clean and fast-forwarded from `f3d8b8e3dbd2e7dc53416c46ee534d0030c034f1` to `6aa3cc114d163ca05b8f49e8f46977b93cb77d23` (`Implement CD configuration workflow`).

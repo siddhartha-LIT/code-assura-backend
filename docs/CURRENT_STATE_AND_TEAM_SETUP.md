@@ -1,9 +1,13 @@
 # Current State and Team Setup
 
+> **Historical snapshot (8 October 2026).** Branch names, feature gaps, and
+> setup claims below describe that audit date. They do not describe the current
+> CodeAssura Azure DEV deployment or the latest backend source. See
+> [current status](CURRENT_STATUS.md) for the 2 December 2026 review.
+
 Audited: 2026-10-08 (Asia/Calcutta)
 
-This document is the consolidated source of truth for the two adjacent
-repositories:
+At the audit date, this document described two adjacent repositories:
 
 ```text
 D:\SDLC-devsecops-backend\DevSecOps-Backend

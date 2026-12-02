@@ -1,5 +1,11 @@
 # Frontend API Integration Guide
 
+> **Historical API examples.** This guide predates OIDC sessions, CSRF,
+> organization selection, scoped permissions, and later routes. Protected API
+> calls now require an authenticated session and CSRF header for unsafe
+> methods. The unauthenticated curl examples below are not current integration
+> tests. Use the live OpenAPI contract and [current status](CURRENT_STATUS.md).
+
 > **Compatibility notice:** parts of this endpoint reference describe the
 > earlier standard-template/Build-only workflow. The current Python flow uses
 > `POST /api/v1/pipelines/{pipeline_id}/local-runs`, backend-owned YAML, Docker
@@ -22,7 +28,7 @@ with the code, the code wins. Interactive docs are also available at
 | Base URL (local) | `http://localhost:8000` |
 | API prefix | `/api/v1` (all endpoints except `/health`) |
 | Content type | `application/json` |
-| Auth | None yet. No tokens or cookies required. |
+| Auth | OIDC-backed session cookie for protected APIs; unsafe methods also require `X-CSRF-Token`. See `app/auth/dependencies.py`. |
 | IDs | UUID strings |
 | Timestamps | ISO-8601 strings in UTC, e.g. `2026-09-30T10:25:12.056000Z` |
 
