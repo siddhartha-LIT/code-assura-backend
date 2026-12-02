@@ -4,6 +4,15 @@ This runbook reproduces the working Windows development setup used for the
 DevSecOps frontend, backend, databases, and durable pipeline worker. Follow the
 first-time setup once, then use the daily startup procedure after a restart.
 
+> **Status (2 December 2026):** The setup below reflects the 27 October 2026
+> reference laptop and has not been rerun end to end for this review. The
+> backend now also includes invitation, pending-session, scoped-access, and
+> optional demo-auth migrations. Before enabling those features locally, apply
+> the current Alembic head in a reviewed development database and check
+> `.env.example` for `AUTH_THROTTLE_ENABLED`, `AUTH_SESSION_IDLE_SECONDS`,
+> `IDENTITY_INVITATION_EXPIRY_HOURS`, and `DEMO_AUTH_ENABLED`. Demo auth is
+> disabled by default and prohibited in production configuration.
+
 > Never commit `.env`, PATs, OIDC secrets, Azure client secrets, worker tokens,
 > database passwords, or generated pipeline workspaces.
 

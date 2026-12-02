@@ -1,5 +1,9 @@
 # Post-Phase-4 DevGovOps Architecture Gap Audit
 
+> **Status (2 December 2026): Historical audit.** The requirement scores below
+> are the 17 November 2026 post-Phase-4 baseline, not current coverage or
+> certification. Later code changes require a new assessment.
+
 **Date:** 17 November 2026  
 **Mode:** Read-only source, test-evidence, and database-connectivity review  
 **Source of truth:** `LIT_SDLC_DevSecOps_DevGovOps_Architecture_6870.docx` (accessible). Page references below use the document's logical pagination as retained in the existing architecture audit; Word's rendered XML exposes page markers inconsistently after page 11.  

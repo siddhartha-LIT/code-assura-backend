@@ -1,5 +1,9 @@
 # Orvion AI DevGovOps and Release Governance Gap Analysis
 
+> **Status (2 December 2026): Historical audit.** The scores and gaps below
+> describe the 2 November 2026 baseline. They are not a current implementation
+> or compliance assessment.
+
 **Audit type:** read-only source audit  
 **Architecture baseline:** `E:\pending\LIT_SDLC_DevSecOps_DevGovOps_Architecture_6870.docx` (26 pages)  
 **Backend:** `D:\SDLC-devsecops-backend\DevSecOps-Backend`  

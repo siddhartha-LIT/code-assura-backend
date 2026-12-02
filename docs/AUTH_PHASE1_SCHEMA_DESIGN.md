@@ -1,7 +1,16 @@
 # Orvion AI authentication and tenancy schema design
 
-Design only. No migration is included and no current endpoint is authenticated by
-this phase.
+> **Status (2 December 2026): Historical Phase 1 design.** The opening statement
+> below describes this design phase, not the current backend. The repository now
+> contains identity migrations beginning with `2d7f9a4c6b81`, authenticated
+> `/auth` routes, organization invitations, workspace selection, scoped access,
+> and additional IAM migrations through `b8f3c6d1a724`. Check the current
+> migrations and `app/auth/`, `app/api/v1/identity.py`, and
+> `app/api/v1/access.py` before using this as an implementation guide. Database
+> migration and deployment status are environment-specific.
+
+At the time of this design, no migration was included and no endpoint was
+authenticated by this phase.
 
 ## OIDC browser flow
 

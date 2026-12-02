@@ -1,5 +1,9 @@
 # Orvion AI — Complete CD Environment Audit
 
+> **Status (2 December 2026): Historical audit.** Findings below reflect the
+> 25 October 2026 source review. They have not been revalidated against the
+> current frontend, deployment environment, or subsequent backend changes.
+
 Date: 2026-10-25  
 Scope: static, read-only audit of frontend, backend, persistence, Azure adapter, executor, and tests. No tests or live Azure operations were run.
 

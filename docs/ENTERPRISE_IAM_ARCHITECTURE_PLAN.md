@@ -1,6 +1,20 @@
 # CodeAssura AI enterprise IAM — Batch 0 proposal
 
-Status: Batch 0 conditionally approved on 25 November 2026. Batch 1 may proceed; later batches still require their own review. No identity migration or customer policy assignment is authorized by this approval.
+> **Status (2 December 2026): Original proposal with later implementation.**
+> Sections describing the "current" system and future batches retain their
+> 25 November 2026 planning baseline. The repository now contains migrations
+> for shared throttling, invitations, pending sessions, scoped access, and demo
+> credentials (`e4b9a62f013d` through `b8f3c6d1a724`), plus corresponding
+> auth and identity APIs. Source presence does not confirm that migrations were
+> applied, features enabled, or frontend and deployment flows verified. Review
+> the current code and environment before treating a proposed batch as pending
+> or complete.
+
+Approval recorded on 25 November 2026: Batch 0 was conditionally approved;
+Batch 1 could proceed, while later batches required their own review. That
+approval did not itself authorize an identity migration or customer policy
+assignment. This paragraph records the original decision, not today's rollout
+status.
 
 ## Approved refinements for Batch 1
 
