@@ -176,7 +176,10 @@ async def execute_deployment(
     principal: Executor,
 ):
     return await container.project_delivery.execute_deployment(
-        principal.organization_id, project_id, deployment_id
+        principal.organization_id,
+        project_id,
+        deployment_id,
+        actor_user_id=principal.user_id,
     )
 
 
@@ -197,6 +200,7 @@ async def rollback_deployment_component(
         project_id,
         deployment_id,
         payload.component_id,
+        actor_user_id=principal.user_id,
     )
 
 
@@ -218,6 +222,7 @@ async def decide_deployment_strategy(
         deployment_id,
         payload.component_id,
         payload.action,
+        actor_user_id=principal.user_id,
     )
 
 

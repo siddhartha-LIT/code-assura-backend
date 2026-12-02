@@ -1,6 +1,7 @@
 from pathlib import Path
+from urllib.parse import quote
 
-from pydantic import Field, SecretStr, computed_field
+from pydantic import Field, SecretStr, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Local runs read the repository-root .env (app/core/config.py -> 2 levels
@@ -35,8 +36,10 @@ class Settings(BaseSettings):
     @computed_field
     @property
     def database_url(self) -> str:
+        user = quote(self.postgres_user, safe="")
+        password = quote(self.postgres_password, safe="")
         return (
-            f"postgresql://{self.postgres_user}:{self.postgres_password}"
+            f"postgresql://{user}:{password}"
             f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
         )
 
@@ -353,6 +356,37 @@ class Settings(BaseSettings):
         alias="AUTH_POST_LOGOUT_REDIRECT",
     )
     auth_cookie_secure: bool = Field(default=True, alias="AUTH_COOKIE_SECURE")
+    auth_throttle_enabled: bool = Field(default=False, alias="AUTH_THROTTLE_ENABLED")
+    identity_invitation_expiry_hours: int = Field(
+        default=72, ge=1, le=168, alias="IDENTITY_INVITATION_EXPIRY_HOURS"
+    )
+    auth_throttle_window_seconds: int = Field(
+        default=600, ge=1, le=3600, alias="AUTH_THROTTLE_WINDOW_SECONDS"
+    )
+    auth_login_limit: int = Field(default=20, ge=1, alias="AUTH_LOGIN_LIMIT")
+    auth_callback_limit: int = Field(default=30, ge=1, alias="AUTH_CALLBACK_LIMIT")
+    auth_trusted_proxy_cidrs: str = Field(
+        default="", alias="AUTH_TRUSTED_PROXY_CIDRS"
+    )
+    auth_session_idle_seconds: int = Field(
+        default=1800, ge=60, alias="AUTH_SESSION_IDLE_SECONDS"
+    )
+    auth_session_activity_write_seconds: int = Field(
+        default=300, ge=1, alias="AUTH_SESSION_ACTIVITY_WRITE_SECONDS"
+    )
+    demo_auth_enabled: bool = Field(default=False, alias="DEMO_AUTH_ENABLED")
+    demo_auth_session_seconds: int = Field(
+        default=28_800, ge=300, le=28_800, alias="DEMO_AUTH_SESSION_SECONDS"
+    )
+
+    @model_validator(mode="after")
+    def validate_demo_auth_environment(self) -> "Settings":
+        environment = self.deployment_environment.strip().casefold()
+        if self.demo_auth_enabled and environment in {"prod", "production"}:
+            raise ValueError("DEMO_AUTH_ENABLED is prohibited in production")
+        if self.demo_auth_enabled and not self.auth_enabled:
+            raise ValueError("DEMO_AUTH_ENABLED requires AUTH_ENABLED")
+        return self
 
 
 settings = Settings()

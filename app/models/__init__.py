@@ -30,12 +30,20 @@ from app.models.governance import (
     GovernanceRiskProfileModel,
 )
 from app.models.identity import (
+    AccessGrantModel,
     AuditEventModel,
     AuthSessionModel,
+    DemoPasswordCredentialModel,
+    IdentityClaimModel,
     OidcAuthorizationRequestModel,
+    OrganizationInvitationModel,
     OrganizationMembershipModel,
     OrganizationModel,
+    PendingIdentitySessionModel,
+    RoleDefinitionModel,
     ServicePrincipalModel,
+    TeamMembershipModel,
+    TeamModel,
     UserModel,
 )
 from app.models.performance import (
@@ -75,9 +83,16 @@ from app.models.security import (
 from app.models.trigger import GitHubWebhookDeliveryModel, PipelineTriggerModel
 
 __all__ = [
+    "AccessGrantModel",
+    "RoleDefinitionModel",
+    "TeamMembershipModel",
+    "TeamModel",
     "AuditEventModel",
+    "IdentityClaimModel",
     "AuthSessionModel",
+    "DemoPasswordCredentialModel",
     "OidcAuthorizationRequestModel",
+    "PendingIdentitySessionModel",
     "AzureConnectionModel",
     "AzureRunnerBindingModel",
     "CDConfigurationModel",
@@ -108,6 +123,7 @@ __all__ = [
     "GovernanceOperationalEvidenceModel",
     "GovernanceOperationalReadinessModel",
     "OrganizationMembershipModel",
+    "OrganizationInvitationModel",
     "OrganizationModel",
     "IntegrationsBase",
     "PipelineComponentModel",

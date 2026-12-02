@@ -7,6 +7,7 @@ from app.auth.models import AuthenticatedPrincipal
 
 class Permission(StrEnum):
     ORGANIZATION_ADMIN = "organization:admin"
+    ACCESS_MANAGE = "access:manage"
     MEMBERSHIP_MANAGE = "membership:manage"
     PROJECT_READ = "project:read"
     PROJECT_WRITE = "project:write"
@@ -26,6 +27,7 @@ class Permission(StrEnum):
     QA_MANAGE = "qa:manage"
     CLOUD_READ = "cloud:read"
     CLOUD_MANAGE = "cloud:manage"
+    DEPLOY_PROD = "deployment:prod"
 
 
 class Role(StrEnum):
@@ -39,7 +41,12 @@ class Role(StrEnum):
 
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
-    Role.ORGANIZATION_OWNER: frozenset(Permission),
+    # Production traffic changes require a separate explicit scoped grant.
+    Role.ORGANIZATION_OWNER: frozenset(
+        permission
+        for permission in Permission
+        if permission is not Permission.DEPLOY_PROD
+    ),
     # Platform administration does not grant tenant data access by default.
     Role.PLATFORM_ADMIN: frozenset(),
     Role.DEVOPS_ENGINEER: frozenset(

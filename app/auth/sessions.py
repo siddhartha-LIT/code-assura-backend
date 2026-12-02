@@ -29,6 +29,8 @@ class SessionRecord:
     created_at: datetime
     expires_at: datetime
     revoked_at: datetime | None = None
+    authentication_method: Literal["oidc", "demo"] = "oidc"
+    demo_credential_id: UUID | None = None
 
 
 class SessionStore(Protocol):

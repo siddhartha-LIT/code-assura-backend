@@ -68,19 +68,51 @@ def require_permission(
     permission: Permission,
 ) -> Callable[..., AuthenticatedPrincipal]:
     async def dependency(
+        request: Request,
         principal: Annotated[
             AuthenticatedPrincipal, Depends(require_active_membership)
         ],
+        container: Annotated[ApplicationContainer, Depends(get_container)],
     ) -> AuthenticatedPrincipal:
         if not has_permission(
             principal,
             permission,
             organization_id=principal.organization_id,
         ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Insufficient permission",
-            )
+            from app.auth.scoped_access import AccessConflict, ScopedAccessService
+            from app.core.exceptions import EntityNotFoundError
+            from app.db.session import SessionFactory
+
+            path = request.path_params
+            project_id = path.get("project_id")
+            pipeline_id = path.get("pipeline_id")
+            run_id = path.get("run_id")
+            try:
+                if run_id:
+                    run = container.pipeline_runs.get(UUID(str(run_id)))
+                    if pipeline_id and str(pipeline_id) != str(run.pipeline_id):
+                        raise AccessConflict("Run and pipeline scope mismatch")
+                    pipeline_id = run.pipeline_id
+                if pipeline_id:
+                    pipeline = container.pipelines.get(UUID(str(pipeline_id)))
+                    if project_id and str(project_id) != str(pipeline.project_id):
+                        raise AccessConflict("Pipeline and project scope mismatch")
+                    project_id = pipeline.project_id
+                granted = ScopedAccessService(SessionFactory).effective(
+                    principal,
+                    project=str(project_id) if project_id else None,
+                    component=str(path["component_id"])
+                    if path.get("component_id") and project_id else None,
+                    environment=str(path["environment"])
+                    if path.get("environment") else None,
+                )
+            except (AccessConflict, EntityNotFoundError, ValueError):
+                granted = frozenset()
+            if permission.value not in granted:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Insufficient permission",
+                )
         return principal
 
     return dependency

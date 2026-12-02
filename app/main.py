@@ -66,6 +66,7 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
         create_auth_status_router(
             enabled=settings.auth_enabled,
             provider_name=settings.oidc_provider_name,
+            demo_auth_enabled=settings.demo_auth_enabled,
         )
     )
     if settings.auth_enabled:
@@ -110,7 +111,29 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
             # an explicit provider transport is configured.
             trust_env=False,
         )
-        auth_session_store = SqlSessionStore(SessionFactory)
+        from datetime import timedelta
+
+        from app.auth.throttle import SqlAuthThrottler
+
+        auth_session_store = SqlSessionStore(
+            SessionFactory,
+            idle_timeout=timedelta(seconds=settings.auth_session_idle_seconds),
+            activity_write_interval=timedelta(
+                seconds=settings.auth_session_activity_write_seconds
+            ),
+            demo_sessions_enabled=settings.demo_auth_enabled,
+        )
+        auth_throttler = (
+            SqlAuthThrottler(
+                SessionFactory,
+                window=timedelta(seconds=settings.auth_throttle_window_seconds),
+                login_limit=settings.auth_login_limit,
+                callback_limit=settings.auth_callback_limit,
+                trusted_proxy_cidrs=settings.auth_trusted_proxy_cidrs,
+            )
+            if settings.auth_throttle_enabled
+            else None
+        )
         application.state.auth_sessions = auth_session_store
         auth_flow = OidcAuthorizationFlow(
             config=auth_config,
@@ -119,6 +142,15 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
             sessions=auth_session_store,
             identities=SqlIdentityResolver(SessionFactory),
         )
+        demo_auth = None
+        if settings.demo_auth_enabled:
+            from app.auth.demo import DemoAuthenticationService
+
+            demo_auth = DemoAuthenticationService(
+                SessionFactory,
+                auth_session_store,
+                session_ttl=timedelta(seconds=settings.demo_auth_session_seconds),
+            )
         application.include_router(
             create_auth_router(
                 auth_flow,
@@ -132,6 +164,8 @@ def create_app(container: ApplicationContainer | None = None) -> FastAPI:
                     ),
                     secure=settings.auth_cookie_secure,
                 ),
+                throttler=auth_throttler,
+                demo_auth=demo_auth,
             )
         )
 

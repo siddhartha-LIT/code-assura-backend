@@ -63,9 +63,26 @@ def test_structured_logging_redacts_secrets_and_adds_correlation(monkeypatch):
     finally:
         CORRELATION_ID.reset(token)
     assert payload["correlation_id"] == "correlation-1"
+    assert payload["request_id"] == "correlation-1"
     assert "top-secret" not in payload["message"]
     assert "unsafe" not in payload["message"]
     assert payload["service"] == "orvion-api"
+
+
+def test_structured_identity_fields_are_bounded_and_redacted():
+    record = logging.LogRecord(
+        "codeassura.identity", logging.INFO, __file__, 1,
+        "authentication event", (), None,
+    )
+    record.event_name = "auth.callback"
+    record.reason_code = "OIDC_STATE_INVALID"
+    record.outcome = "denied"
+    record.resource_id = "token=unsafe"
+    payload = json.loads(CorrelatedJsonFormatter().format(record))
+    assert payload["event_name"] == "auth.callback"
+    assert payload["reason_code"] == "OIDC_STATE_INVALID"
+    assert payload["outcome"] == "denied"
+    assert "unsafe" not in payload["resource_id"]
 
 
 def test_access_log_filter_redacts_oauth_query_values():

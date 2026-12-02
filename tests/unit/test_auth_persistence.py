@@ -16,10 +16,12 @@ from app.auth.stores import (
 )
 from app.db.base import Base
 from app.models.identity import (
+    AuditEventModel,
     AuthSessionModel,
     OidcAuthorizationRequestModel,
     OrganizationMembershipModel,
     OrganizationModel,
+    ServicePrincipalModel,
     UserModel,
 )
 
@@ -39,6 +41,8 @@ def _database():
             OrganizationMembershipModel.__table__,
             AuthSessionModel.__table__,
             OidcAuthorizationRequestModel.__table__,
+            ServicePrincipalModel.__table__,
+            AuditEventModel.__table__,
         ],
     )
     return sessionmaker(bind=engine, expire_on_commit=False)
@@ -108,8 +112,51 @@ def test_preprovisioned_identity_creates_digest_only_persistent_session() -> Non
             assert row is not None
             assert row.provider_token_envelope_ciphertext is None
             assert not hasattr(row, "access_token")
+            assert [
+                event.action for event in database.query(AuditEventModel).all()
+            ] == ["auth.session.created"]
         await store.revoke(record.id, revoked_at=datetime.now(UTC))
-        assert (await store.get_by_token_digest("a" * 64)).revoked_at is not None
+        assert await store.get_by_token_digest("a" * 64) is None
+        with factory() as database:
+            assert [
+                event.action for event in database.query(AuditEventModel).all()
+            ] == ["auth.session.created", "auth.session.revoked"]
+
+        clock = [record.created_at]
+        idle_store = SqlSessionStore(factory, now=lambda: clock[0])
+        tracked = SessionRecord(
+            id=uuid4(), token_digest="c" * 64, principal=principal,
+            csrf_digest="d" * 64, created_at=clock[0],
+            expires_at=clock[0] + timedelta(hours=2),
+        )
+        await idle_store.create(tracked)
+        clock[0] += timedelta(minutes=1)
+        assert await idle_store.get_by_token_digest(tracked.token_digest)
+        with factory() as database:
+            assert database.get(AuthSessionModel, tracked.id).last_seen_at.replace(
+                tzinfo=UTC
+            ) == tracked.created_at
+        clock[0] += timedelta(minutes=5)
+        assert await idle_store.get_by_token_digest(tracked.token_digest)
+        with factory() as database:
+            seen = database.get(AuthSessionModel, tracked.id).last_seen_at
+            assert seen.replace(tzinfo=UTC) == clock[0]
+        clock[0] += timedelta(minutes=31)
+        assert await idle_store.get_by_token_digest(tracked.token_digest) is None
+
+        # Sessions issued before idle tracking continue until their absolute expiry.
+        legacy = SessionRecord(
+            id=uuid4(), token_digest="e" * 64, principal=principal,
+            csrf_digest="f" * 64, created_at=record.created_at,
+            expires_at=record.created_at + timedelta(hours=2),
+        )
+        await idle_store.create(legacy)
+        with factory() as database:
+            database.get(AuthSessionModel, legacy.id).client_metadata = {}
+            database.commit()
+        assert await idle_store.get_by_token_digest(legacy.token_digest)
+        clock[0] = legacy.expires_at + timedelta(seconds=1)
+        assert await idle_store.get_by_token_digest(legacy.token_digest) is None
 
     asyncio.run(scenario())
 

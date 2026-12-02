@@ -33,6 +33,13 @@ _MEMBERSHIP_TABLE = (
 _SERVICE_PRINCIPAL_TABLE = (
     f"{identity_schema_name + '.' if identity_schema_name else ''}service_principals"
 )
+_TEAM_TABLE = f"{identity_schema_name + '.' if identity_schema_name else ''}teams"
+_ROLE_DEFINITION_TABLE = (
+    f"{identity_schema_name + '.' if identity_schema_name else ''}role_definitions"
+)
+_ORGANIZATION_TABLE = (
+    f"{identity_schema_name + '.' if identity_schema_name else ''}organizations"
+)
 
 
 class OrganizationModel(Base):
@@ -146,6 +153,177 @@ class OrganizationMembershipModel(Base):
     )
 
 
+class TeamModel(Base):
+    __tablename__ = "teams"
+    __table_args__ = _identity_table_args(
+        UniqueConstraint("organization_id", "name", name="uq_teams_organization_name"),
+        UniqueConstraint("id", "organization_id", name="uq_teams_identity"),
+        CheckConstraint("status IN ('active', 'archived')", name="ck_teams_status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey(OrganizationModel.id, ondelete="RESTRICT"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class TeamMembershipModel(Base):
+    __tablename__ = "team_memberships"
+    __table_args__ = _identity_table_args(
+        UniqueConstraint("team_id", "user_id", name="uq_team_memberships_team_user"),
+        ForeignKeyConstraint(
+            ["team_id", "organization_id"],
+            [f"{_TEAM_TABLE}.id", f"{_TEAM_TABLE}.organization_id"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "status IN ('active', 'revoked')", name="ck_team_memberships_status"
+        ),
+        Index("ix_team_memberships_user_org", "user_id", "organization_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    team_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey(UserModel.id, ondelete="RESTRICT"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+
+
+class RoleDefinitionModel(Base):
+    __tablename__ = "role_definitions"
+    __table_args__ = _identity_table_args(
+        UniqueConstraint("organization_id", "key", name="uq_role_definitions_org_key"),
+        UniqueConstraint("id", "organization_id", name="uq_role_definitions_identity"),
+        ForeignKeyConstraint(
+            ["organization_id"], [f"{_ORGANIZATION_TABLE}.id"]
+        ),
+        CheckConstraint(
+            "status IN ('active', 'retired')", name="ck_role_definitions_status"
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    key: Mapped[str] = mapped_column(String(80), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    permissions: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class AccessGrantModel(Base):
+    __tablename__ = "access_grants"
+    __table_args__ = _identity_table_args(
+        CheckConstraint(
+            "(user_id IS NOT NULL AND team_id IS NULL) OR "
+            "(user_id IS NULL AND team_id IS NOT NULL)",
+            name="ck_access_grants_one_subject",
+        ),
+        ForeignKeyConstraint(
+            ["team_id", "organization_id"],
+            [f"{_TEAM_TABLE}.id", f"{_TEAM_TABLE}.organization_id"],
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["role_id", "organization_id"],
+            [
+                f"{_ROLE_DEFINITION_TABLE}.id",
+                f"{_ROLE_DEFINITION_TABLE}.organization_id",
+            ],
+            ondelete="RESTRICT",
+        ),
+        Index("ix_access_grants_org_user", "organization_id", "user_id"),
+        Index("ix_access_grants_org_team", "organization_id", "team_id"),
+        Index("ix_access_grants_expiry", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey(OrganizationModel.id, ondelete="RESTRICT"), nullable=False
+    )
+    user_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey(UserModel.id, ondelete="RESTRICT")
+    )
+    team_id: Mapped[UUID | None] = mapped_column(Uuid)
+    role_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    project_id: Mapped[str | None] = mapped_column(String(36))
+    component_id: Mapped[str | None] = mapped_column(String(36))
+    environment: Mapped[str | None] = mapped_column(String(120))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    granted_by_membership_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(OrganizationMembershipModel.id, ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class OrganizationInvitationModel(Base):
+    """Single-use, identity-bound invitation; the delivery secret is never stored."""
+
+    __tablename__ = "organization_invitations"
+    __table_args__ = _identity_table_args(
+        UniqueConstraint("token_digest", name="uq_invitations_token_digest"),
+        CheckConstraint(
+            "status IN ('pending', 'accepted', 'revoked', 'expired')",
+            name="ck_invitations_status",
+        ),
+        CheckConstraint("expires_at > created_at", name="ck_invitations_expiry"),
+        Index("ix_invitations_org_status", "organization_id", "status"),
+        Index("ix_invitations_expires", "expires_at"),
+        Index(
+            "uq_invitations_pending_identity",
+            "organization_id",
+            "bound_issuer",
+            "bound_subject",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+            sqlite_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey(OrganizationModel.id, ondelete="RESTRICT"), nullable=False
+    )
+    normalized_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    bound_issuer: Mapped[str] = mapped_column(String(1024), nullable=False)
+    bound_subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(40), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default="pending"
+    )
+    token_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    invited_by_membership_id: Mapped[UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey(OrganizationMembershipModel.id, ondelete="RESTRICT"),
+        nullable=True,
+    )
+    accepted_user_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey(UserModel.id, ondelete="RESTRICT"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AuthSessionModel(Base):
     __tablename__ = "auth_sessions"
     __table_args__ = _identity_table_args(
@@ -195,6 +373,51 @@ class AuthSessionModel(Base):
     )
 
 
+class DemoPasswordCredentialModel(Base):
+    """Temporary DEV-only password credential bound to an existing membership."""
+
+    __tablename__ = "demo_password_credentials"
+    __table_args__ = _identity_table_args(
+        UniqueConstraint("normalized_username", name="uq_demo_credentials_username"),
+        UniqueConstraint(
+            "membership_id", name="uq_demo_credentials_membership"
+        ),
+        ForeignKeyConstraint(
+            ["membership_id", "user_id", "organization_id"],
+            [
+                f"{_MEMBERSHIP_TABLE}.id",
+                f"{_MEMBERSHIP_TABLE}.user_id",
+                f"{_MEMBERSHIP_TABLE}.organization_id",
+            ],
+            name="fk_demo_credentials_membership_identity",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "expires_at > created_at", name="ck_demo_credentials_expiry"
+        ),
+        Index("ix_demo_credentials_expires", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    user_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    membership_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    normalized_username: Mapped[str] = mapped_column(String(320), nullable=False)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by_membership_id: Mapped[UUID] = mapped_column(
+        Uuid,
+        ForeignKey(OrganizationMembershipModel.id, ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 class OidcAuthorizationRequestModel(Base):
     """Short-lived, single-use OIDC state shared by all application replicas."""
 
@@ -214,6 +437,88 @@ class OidcAuthorizationRequestModel(Base):
         DateTime(timezone=True), nullable=False
     )
     expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class PendingIdentitySessionModel(Base):
+    """Validated identity awaiting workspace selection or approval."""
+
+    __tablename__ = "pending_identity_sessions"
+    __table_args__ = _identity_table_args(
+        CheckConstraint("expires_at > created_at", name="ck_pending_identity_expiry"),
+        Index("ix_pending_identity_expires", "expires_at"),
+    )
+
+    token_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    issuer: Mapped[str] = mapped_column(String(1024), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(320))
+    display_name: Mapped[str | None] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+
+
+class IdentityClaimModel(Base):
+    """Administrator-reviewed, provider-verified first-sign-in identity request."""
+
+    __tablename__ = "identity_claims"
+    __table_args__ = _identity_table_args(
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected')",
+            name="ck_identity_claim_status",
+        ),
+        Index("ix_identity_claims_org_status", "organization_id", "status"),
+        Index("ix_identity_claims_identity", "issuer", "subject"),
+        Index(
+            "uq_identity_claims_pending",
+            "organization_id",
+            "issuer",
+            "subject",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+            sqlite_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    organization_id: Mapped[UUID] = mapped_column(
+        Uuid, ForeignKey(OrganizationModel.id), nullable=False
+    )
+    issuer: Mapped[str] = mapped_column(String(1024), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(320))
+    display_name: Mapped[str | None] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AuthThrottleBucketModel(Base):
+    """Shared fixed-window authentication throttle without client identifiers."""
+
+    __tablename__ = "auth_throttle_buckets"
+    __table_args__ = _identity_table_args(
+        CheckConstraint("request_count > 0", name="ck_auth_throttle_count_positive"),
+        CheckConstraint(
+            "window_expires_at > window_started_at",
+            name="ck_auth_throttle_window_valid",
+        ),
+        Index("ix_auth_throttle_expires", "window_expires_at"),
+    )
+
+    bucket_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    request_count: Mapped[int] = mapped_column(nullable=False)
+    window_started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    window_expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
 

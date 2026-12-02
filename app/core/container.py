@@ -408,6 +408,12 @@ def _build(
         ),
         performance_gate=performance,
     )
+    if performance_session_factory is not None:
+        from app.auth.scoped_access import ScopedAccessService
+
+        project_delivery.bind_scoped_access(
+            ScopedAccessService(performance_session_factory)
+        )
     governance.bind_delivery_service(project_delivery)
     if performance is not None:
         performance.bind_release_source(project_delivery)

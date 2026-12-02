@@ -56,6 +56,20 @@ class ProjectDeliveryService:
         self._approval_notifier = approval_notifier
         self._performance_gate = performance_gate
         self._governance = None
+        self._scoped_access = None
+
+    def bind_scoped_access(self, access) -> None:
+        self._scoped_access = access
+
+    def _prod_authorized(self, deployment, user_id) -> bool:
+        if self._scoped_access is None:
+            return True
+        return self._scoped_access.prod_authorized(
+            deployment.organization_id,
+            user_id,
+            str(deployment.project_id),
+            [str(component_id) for component_id in deployment.component_ids],
+        )
 
     def bind_governance_service(self, governance) -> None:
         """Attach the optional SHADOW governance observer after container wiring."""
@@ -436,9 +450,7 @@ class ProjectDeliveryService:
         )
         return configuration, binding, target
 
-    def automatic_dev_component(
-        self, organization_id, project_id, pipeline_id
-    ):
+    def automatic_dev_component(self, organization_id, project_id, pipeline_id):
         self._project(organization_id, project_id)
         components, _ = self._components.list(pipeline_id, 0, 1000)
         configurations = self._store.list_configurations(organization_id, project_id)
@@ -684,6 +696,14 @@ class ProjectDeliveryService:
         blockers = []
         if set(bindings) != requested:
             blockers.append("environment-component target matrix is incomplete")
+        if payload.environment.value == "prod" and self._scoped_access is not None:
+            if not self._scoped_access.prod_authorized(
+                organization_id,
+                user_id,
+                str(project_id),
+                [str(component_id) for component_id in requested],
+            ):
+                blockers.append("explicit scoped PROD deployment grant is required")
         promotion_approved = self._promotion_is_approved(
             organization_id,
             project_id,
@@ -700,9 +720,8 @@ class ProjectDeliveryService:
         )
         if requires_approval:
             blockers.append("required deployment approval has not been supplied")
-        if (
-            payload.environment.value == "qa"
-            and config.approval_policy.get("required_qa_evidence", False)
+        if payload.environment.value == "qa" and config.approval_policy.get(
+            "required_qa_evidence", False
         ):
             blockers.append("required QAOps evidence has not been supplied")
         if payload.environment.value == "prod" and self._performance_gate is not None:
@@ -801,9 +820,7 @@ class ProjectDeliveryService:
         latest = max(matching_approvals, key=lambda item: item.created_at)
         return latest.decision is ApprovalDecision.APPROVED
 
-    async def _promote_after_success(
-        self, deployment, configuration, observer=None
-    ):
+    async def _promote_after_success(self, deployment, configuration, observer=None):
         persisted = self._store.get_deployment(
             deployment.organization_id, deployment.id
         )
@@ -974,12 +991,41 @@ class ProjectDeliveryService:
         return f"{repository}@sha256:{digest}"
 
     async def execute_deployment(
-        self, organization_id, project_id, deployment_id, observer=None
+        self,
+        organization_id,
+        project_id,
+        deployment_id,
+        observer=None,
+        *,
+        actor_user_id=None,
     ):
         self._project(organization_id, project_id)
         deployment = self._store.get_deployment(organization_id, deployment_id)
         if deployment is None or deployment.project_id != project_id:
             raise EntityNotFoundError("project deployment", deployment_id)
+        if deployment.environment.value == "prod" and not self._prod_authorized(
+            deployment, actor_user_id or deployment.created_by_user_id
+        ):
+            raise OperationNotReadyError(
+                "explicit scoped PROD deployment grant is required"
+            )
+        if deployment.environment.value == "prod" and (
+            "explicit scoped PROD deployment grant is required" in deployment.blockers
+        ):
+            blockers = tuple(
+                item
+                for item in deployment.blockers
+                if item != "explicit scoped PROD deployment grant is required"
+            )
+            deployment = replace(
+                deployment,
+                blockers=blockers,
+                status=DeploymentStatus.BLOCKED
+                if blockers
+                else DeploymentStatus.PENDING,
+                updated_at=datetime.now(UTC),
+            )
+            self._store.update_deployment(deployment)
         configuration = self._store.get_configuration(
             organization_id, deployment.configuration_id
         )
@@ -989,9 +1035,7 @@ class ProjectDeliveryService:
             deployment, configuration, observer=observer
         )
         if result.status is DeploymentStatus.SUCCEEDED:
-            await self._promote_after_success(
-                result, configuration, observer=observer
-            )
+            await self._promote_after_success(result, configuration, observer=observer)
         return result
 
     async def approve_and_promote(
@@ -1002,9 +1046,19 @@ class ProjectDeliveryService:
         )
         if approval.decision is ApprovalDecision.APPROVED:
             deployment = self._store.get_deployment(organization_id, deployment_id)
-            if deployment is not None and not deployment.blockers:
+            if deployment is not None and (
+                not deployment.blockers
+                or (
+                    deployment.environment.value == "prod"
+                    and deployment.blockers
+                    == ("explicit scoped PROD deployment grant is required",)
+                )
+            ):
                 await self.execute_deployment(
-                    organization_id, project_id, deployment_id
+                    organization_id,
+                    project_id,
+                    deployment_id,
+                    actor_user_id=user_id,
                 )
         return approval
 
@@ -1016,12 +1070,24 @@ class ProjectDeliveryService:
         return self._deployment_executor.cancel(deployment)
 
     async def rollback_component(
-        self, organization_id, project_id, deployment_id, component_id
+        self,
+        organization_id,
+        project_id,
+        deployment_id,
+        component_id,
+        *,
+        actor_user_id=None,
     ):
         self._project(organization_id, project_id)
         deployment = self._store.get_deployment(organization_id, deployment_id)
         if deployment is None or deployment.project_id != project_id:
             raise EntityNotFoundError("project deployment", deployment_id)
+        if deployment.environment.value == "prod" and not self._prod_authorized(
+            deployment, actor_user_id or deployment.created_by_user_id
+        ):
+            raise OperationNotReadyError(
+                "explicit scoped PROD deployment grant is required"
+            )
         configuration = self._store.get_configuration(
             organization_id, deployment.configuration_id
         )
@@ -1032,12 +1098,25 @@ class ProjectDeliveryService:
         )
 
     async def decide_deployment_strategy(
-        self, organization_id, project_id, deployment_id, component_id, action
+        self,
+        organization_id,
+        project_id,
+        deployment_id,
+        component_id,
+        action,
+        *,
+        actor_user_id=None,
     ):
         self._project(organization_id, project_id)
         deployment = self._store.get_deployment(organization_id, deployment_id)
         if deployment is None or deployment.project_id != project_id:
             raise EntityNotFoundError("project deployment", deployment_id)
+        if deployment.environment.value == "prod" and not self._prod_authorized(
+            deployment, actor_user_id or deployment.created_by_user_id
+        ):
+            raise OperationNotReadyError(
+                "explicit scoped PROD deployment grant is required"
+            )
         configuration = self._store.get_configuration(
             organization_id, deployment.configuration_id
         )

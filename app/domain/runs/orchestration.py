@@ -129,7 +129,13 @@ def record_step_failed(
 
 
 def cancel_run(run: PipelineRun) -> PipelineRun:
-    cancelled_run = transition(run, ExecutionStatus.CANCELLED)
+    # Idempotently repair snapshots from older workers where only the run was
+    # made terminal and child stages/steps were left active.
+    cancelled_run = (
+        run
+        if run.status is ExecutionStatus.CANCELLED
+        else transition(run, ExecutionStatus.CANCELLED)
+    )
     updated_stages: list[StageRun] = []
     for stage in cancelled_run.stages:
         updated_steps: list[StepRun] = []

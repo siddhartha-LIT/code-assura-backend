@@ -86,4 +86,5 @@ def test_auth_status_is_fail_closed_without_provider_configuration() -> None:
         "enabled": False,
         "provider": None,
         "login_path": None,
+        "demo_auth_enabled": False,
     }

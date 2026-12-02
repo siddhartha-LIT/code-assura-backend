@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import replace
 
 from app.domain.runs.models import PipelineRun
 from app.domain.runs.orchestration import (
@@ -81,3 +82,25 @@ def test_cancellation_preserves_terminal_work_and_cancels_remaining_work(
     assert cancelled.stage("alpha").steps[0].status is ExecutionStatus.PASSED
     assert cancelled.stage("alpha").steps[1].status is ExecutionStatus.CANCELLED
     assert cancelled.stage("beta").steps[0].status is ExecutionStatus.CANCELLED
+
+
+def test_cancellation_repairs_active_children_on_cancelled_snapshot(
+    run_factory: Callable[..., PipelineRun],
+) -> None:
+    run = run_factory(
+        (("validate", (), ("dependency-file",)),),
+        run_status=ExecutionStatus.RUNNING,
+        stage_statuses={"validate": ExecutionStatus.RUNNING},
+        step_statuses={
+            ("validate", "dependency-file"): ExecutionStatus.RUNNING,
+        },
+    )
+
+    cancelled = cancel_run(replace(run, status=ExecutionStatus.CANCELLED))
+
+    assert cancelled.status is ExecutionStatus.CANCELLED
+    assert cancelled.stage("validate").status is ExecutionStatus.CANCELLED
+    assert (
+        cancelled.stage("validate").steps[0].status
+        is ExecutionStatus.CANCELLED
+    )

@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -10,7 +11,11 @@ from fastapi.testclient import TestClient
 
 from app.auth.config import OidcProviderConfig
 from app.auth.dependencies import get_authenticated_principal
-from app.auth.errors import InvalidIdentityToken, SessionExpired
+from app.auth.errors import (
+    AuthorizationStateInvalid,
+    InvalidIdentityToken,
+    SessionExpired,
+)
 from app.auth.flow import AuthorizationRequest, OidcAuthorizationFlow
 from app.auth.models import ActorType, AuthenticatedPrincipal
 from app.auth.oidc import OidcClaims, OidcTokenSet
@@ -59,6 +64,14 @@ class IdentityResolver:
         )
 
 
+class InvitedResolver(IdentityResolver):
+    def __init__(self) -> None:
+        self.redeemed: list[tuple[str, str]] = []
+
+    async def redeem_invitation(self, claims: OidcClaims, token: str) -> None:
+        self.redeemed.append((claims.subject, token))
+
+
 class FakeOidcClient:
     def __init__(self) -> None:
         self.claims = OidcClaims(
@@ -72,9 +85,7 @@ class FakeOidcClient:
         self.expected_nonce = ""
         self.signature_validation_called = False
 
-    def authorization_url(
-        self, *, state: str, nonce: str, code_challenge: str
-    ) -> str:
+    def authorization_url(self, *, state: str, nonce: str, code_challenge: str) -> str:
         self.expected_nonce = nonce
         return "https://identity.example.com/authorize?" + urlencode(
             {"state": state, "nonce": nonce, "code_challenge": code_challenge}
@@ -89,9 +100,7 @@ class FakeOidcClient:
             expires_at=NOW + timedelta(hours=1),
         )
 
-    async def validate_id_token(
-        self, *, token: str, expected_nonce: str
-    ) -> OidcClaims:
+    async def validate_id_token(self, *, token: str, expected_nonce: str) -> OidcClaims:
         assert token == "signed-provider-id-token"
         self.signature_validation_called = True
         claims = self.claims
@@ -130,9 +139,7 @@ def test_callback_validates_provider_token_and_stores_only_session_digest() -> N
     async def scenario() -> None:
         flow, client, _, sessions = build_flow()
         state = await begin(flow)
-        result = await flow.complete_callback(
-            code="authorization-code", state=state
-        )
+        result = await flow.complete_callback(code="authorization-code", state=state)
 
         assert client.signature_validation_called
         assert result.session.token_digest != result.session_token
@@ -143,12 +150,52 @@ def test_callback_validates_provider_token_and_stores_only_session_digest() -> N
     asyncio.run(scenario())
 
 
+def test_invitation_redemption_follows_verified_oidc_claims() -> None:
+    async def scenario() -> None:
+        flow, client, _, _ = build_flow()
+        invited = InvitedResolver()
+        flow._identities = invited
+        state = await begin(flow)
+        await flow.complete_callback(
+            code="authorization-code", state=state, invitation_token="single-use-token"
+        )
+        assert client.signature_validation_called
+        assert invited.redeemed == [("subject-123", "single-use-token")]
+
+    asyncio.run(scenario())
+
+
+def test_invitation_start_accepts_configured_frontend_origin_only() -> None:
+    flow, _, _, _ = build_flow()
+    app = FastAPI()
+    app.include_router(
+        create_auth_router(
+            flow, post_login_redirect="http://localhost:5175/devops/dashboard"
+        )
+    )
+    client = TestClient(app)
+    payload = {"token": "x" * 48}
+    allowed = client.post(
+        "/auth/invitations/start",
+        json=payload,
+        headers={"Origin": "http://localhost:5175"},
+    )
+    assert allowed.status_code == 204
+    assert "httponly" in allowed.headers["set-cookie"].lower()
+    denied = client.post(
+        "/auth/invitations/start",
+        json=payload,
+        headers={"Origin": "https://other.example"},
+    )
+    assert denied.status_code == 403
+
+
 def test_authorization_state_is_single_use() -> None:
     async def scenario() -> None:
         flow, _, _, _ = build_flow()
         state = await begin(flow)
         await flow.complete_callback(code="authorization-code", state=state)
-        with pytest.raises(InvalidIdentityToken, match="reused"):
+        with pytest.raises(AuthorizationStateInvalid, match="reused"):
             await flow.complete_callback(code="authorization-code", state=state)
 
     asyncio.run(scenario())
@@ -178,9 +225,7 @@ def test_logout_requires_csrf_and_revokes_session() -> None:
     async def scenario() -> None:
         flow, _, _, _ = build_flow()
         state = await begin(flow)
-        result = await flow.complete_callback(
-            code="authorization-code", state=state
-        )
+        result = await flow.complete_callback(code="authorization-code", state=state)
         with pytest.raises(InvalidIdentityToken, match="CSRF"):
             await flow.logout(
                 session_token=result.session_token,
@@ -196,13 +241,12 @@ def test_logout_requires_csrf_and_revokes_session() -> None:
     asyncio.run(scenario())
 
 
-def test_callback_is_bound_to_login_browser_and_sets_secure_cookies() -> None:
+def test_callback_is_bound_to_login_browser_and_sets_secure_cookies(caplog) -> None:
+    caplog.set_level(logging.INFO, logger="codeassura.identity")
     flow, _, _, _ = build_flow()
     application = FastAPI()
     application.include_router(create_auth_router(flow))
-    with TestClient(
-        application, base_url="https://testserver"
-    ) as initiating_browser:
+    with TestClient(application, base_url="https://testserver") as initiating_browser:
         login = initiating_browser.get("/auth/login", follow_redirects=False)
         assert login.status_code == 302
         state = parse_qs(urlparse(login.headers["location"]).query)["state"][0]
@@ -215,12 +259,21 @@ def test_callback_is_bound_to_login_browser_and_sets_secure_cookies() -> None:
                 follow_redirects=False,
             )
         assert rejected.status_code == 401
+        assert any(
+            record.reason_code == "OIDC_STATE_MISMATCH"
+            for record in caplog.records
+            if hasattr(record, "reason_code")
+        )
         accepted = initiating_browser.get(
             "/auth/callback",
             params={"code": "authorization-code", "state": state},
             follow_redirects=False,
         )
         assert accepted.status_code == 303
+        assert any(
+            getattr(record, "event_name", None) == "auth.session.created"
+            for record in caplog.records
+        )
         cookies = accepted.headers.get_list("set-cookie")
         session_cookie = next(
             value for value in cookies if "__Host-orvion_session=" in value
@@ -241,9 +294,7 @@ def test_session_contract_returns_backend_derived_permissions() -> None:
     with TestClient(application, base_url="https://testserver") as client:
         response = client.get(
             "/auth/session/me",
-            headers={
-                "Cookie": f"__Host-orvion_session={callback.session_token}"
-            },
+            headers={"Cookie": f"__Host-orvion_session={callback.session_token}"},
         )
 
     assert response.status_code == 200

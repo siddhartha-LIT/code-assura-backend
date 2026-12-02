@@ -28,6 +28,7 @@ RUN pip install -r requirements.txt
 COPY alembic.ini .
 COPY alembic alembic
 COPY app app
+COPY scripts/run_execution_worker.py scripts/run_execution_worker.py
 
 RUN useradd --system --uid 10001 --create-home --home-dir /home/service service \
     && mkdir -p /home/service /app/.pipeline-workspaces \

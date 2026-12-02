@@ -213,7 +213,10 @@ class PipelineRunService:
 
     def cancel(self, run_id: EntityId) -> PipelineRun:
         run = self.get(run_id)
-        if run.status in TERMINAL_STATUSES:
+        if (
+            run.status in TERMINAL_STATUSES
+            and run.status is not ExecutionStatus.CANCELLED
+        ):
             return run
         cancelled = cancel_run(run)
         self._runs.replace(cancelled)

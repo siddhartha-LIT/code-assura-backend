@@ -1,13 +1,21 @@
+import asyncio
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
+from app.core.exceptions import OperationNotReadyError
 from app.crud.memory_project_delivery import InMemoryProjectDeliveryStore
 from app.domain.common.errors import DomainValidationError
 from app.domain.integrations.azure import AzureResource
-from app.domain.project_delivery import BundleItem, ProjectReleaseBundle
+from app.domain.project_delivery import (
+    BundleItem,
+    DeliveryEnvironment,
+    DeploymentStatus,
+    ProjectDeployment,
+    ProjectReleaseBundle,
+)
 from app.schemas.project_delivery import ProjectCDConfigurationWrite
 from app.services.project_delivery_service import ProjectDeliveryService
 
@@ -43,6 +51,70 @@ def _binding(environment, component_id, *, database=None, owner=None):
         },
         "migrations": migration,
     }
+
+
+def test_prod_execution_requires_current_explicit_grant():
+    org, project, creator, actor, component = (uuid4() for _ in range(5))
+    deployment = ProjectDeployment(
+        organization_id=org,
+        project_id=project,
+        bundle_id=uuid4(),
+        configuration_id=uuid4(),
+        environment=DeliveryEnvironment.PROD,
+        status=DeploymentStatus.BLOCKED,
+        component_ids=(component,),
+        component_records=(),
+        migration_records=(),
+        blockers=("explicit scoped PROD deployment grant is required",),
+        idempotency_key_hash="test",
+        created_by_user_id=creator,
+    )
+
+    class Store:
+        current = deployment
+
+        def get_deployment(self, *_args):
+            return self.current
+
+        def get_configuration(self, *_args):
+            return object()
+
+        def update_deployment(self, value):
+            self.current = value
+
+    class Access:
+        allowed = False
+
+        def prod_authorized(self, organization_id, user_id, project_id, components):
+            assert (organization_id, user_id, project_id, components) == (
+                org,
+                actor,
+                str(project),
+                [str(component)],
+            )
+            return self.allowed
+
+    store, access = Store(), Access()
+    service = ProjectDeliveryService(store, None, None, None, None, None)
+    service._project = lambda *_args: None
+    service.bind_scoped_access(access)
+    with pytest.raises(OperationNotReadyError, match="explicit scoped PROD"):
+        asyncio.run(
+            service.execute_deployment(org, project, deployment.id, actor_user_id=actor)
+        )
+    assert store.current.status is DeploymentStatus.BLOCKED
+
+    access.allowed = True
+
+    async def execute(value, _configuration, observer=None):
+        assert value.status is DeploymentStatus.PENDING
+        return SimpleNamespace(status=DeploymentStatus.FAILED)
+
+    service._deployment_executor.execute = execute
+    asyncio.run(
+        service.execute_deployment(org, project, deployment.id, actor_user_id=actor)
+    )
+    assert store.current.blockers == ()
 
 
 def test_blank_health_path_is_saved_as_tcp_health_configuration() -> None:
@@ -356,9 +428,7 @@ def test_cd_configuration_allows_authorized_cross_group_environment() -> None:
         Azure(),
     )
 
-    saved = service.publish_configuration(
-        organization_id, project_id, uuid4(), payload
-    )
+    saved = service.publish_configuration(organization_id, project_id, uuid4(), payload)
 
     assert saved.bindings[0]["managed_environment_resource_id"] == environment_id
     assert saved.bindings[0]["identity_resource_ids"] == ["system-environment"]

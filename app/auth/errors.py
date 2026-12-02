@@ -17,6 +17,10 @@ class InvalidIdentityToken(AuthError):
     """Raised when provider token validation fails."""
 
 
+class AuthorizationStateInvalid(InvalidIdentityToken):
+    """Raised when an OIDC state has expired, been consumed, or is unknown."""
+
+
 class SessionExpired(AuthError):
     """Raised when a browser session is absent, expired, or revoked."""
 

@@ -152,11 +152,28 @@ class CorrelatedJsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": message,
             "correlation_id": CORRELATION_ID.get() or None,
+            "request_id": getattr(record, "request_id", None)
+            or CORRELATION_ID.get()
+            or None,
             "trace_id": f"{span.trace_id:032x}" if span.is_valid else None,
             "span_id": f"{span.span_id:016x}" if span.is_valid else None,
             "service": LOG_SERVICE_NAME.get() or settings.otel_service_name,
             "environment": settings.deployment_environment,
         }
+        for field in (
+            "event_name",
+            "request_id",
+            "actor_id",
+            "resource_id",
+            "outcome",
+            "reason_code",
+            "duration_ms",
+        ):
+            value = getattr(record, field, None)
+            if value is not None:
+                payload[field] = _REDACT.sub(
+                    r"\1\2[REDACTED]", str(value)[:256]
+                )
         for field in (
             "organization_id",
             "project_id",
@@ -259,6 +276,12 @@ def instrument_fastapi(app: FastAPI) -> None:
                     extra={
                         "organization_id": principal.organization_id,
                         "project_id": project_id,
+                        "actor_id": principal.user_id,
+                        "event_name": "http.request.completed",
+                        "outcome": (
+                            "denied" if status_code in (401, 403) else "completed"
+                        ),
+                        "duration_ms": round((perf_counter() - started) * 1000, 2),
                     },
                 )
             return response

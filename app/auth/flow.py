@@ -15,7 +15,12 @@ from typing import Protocol
 from uuid import uuid4
 
 from app.auth.config import OidcProviderConfig
-from app.auth.errors import InvalidIdentityToken, SessionExpired
+from app.auth.errors import (
+    AccessDenied,
+    AuthorizationStateInvalid,
+    InvalidIdentityToken,
+    SessionExpired,
+)
 from app.auth.models import AuthenticatedPrincipal
 from app.auth.oidc import OidcClaims, OidcClient, create_pkce_pair
 from app.auth.sessions import (
@@ -59,6 +64,11 @@ class CallbackResult:
     session_token: str
     csrf_token: str
     session: SessionRecord
+
+
+@dataclass(frozen=True, slots=True)
+class PendingCallbackResult:
+    pending_token: str
 
 
 class OidcAuthorizationFlow:
@@ -114,12 +124,14 @@ class OidcAuthorizationFlow:
             state=state,
         )
 
-    async def complete_callback(self, *, code: str, state: str) -> CallbackResult:
+    async def complete_callback(
+        self, *, code: str, state: str, invitation_token: str | None = None
+    ) -> CallbackResult | PendingCallbackResult:
         if not code or not state:
             raise InvalidIdentityToken("Authorization code and state are required")
         request = await self._requests.consume(_digest(state))
         if request is None or request.expires_at <= self._now():
-            raise InvalidIdentityToken(
+            raise AuthorizationStateInvalid(
                 "Authorization state is invalid, expired, or reused"
             )
 
@@ -134,7 +146,24 @@ class OidcAuthorizationFlow:
             expected_nonce=request.nonce,
         )
         self._validate_claims(claims, expected_nonce=request.nonce)
-        principal = await self._identities.resolve(claims)
+        if invitation_token:
+            redeem = getattr(self._identities, "redeem_invitation", None)
+            if redeem is None:
+                raise InvalidIdentityToken("Invitation redemption is unavailable")
+            await redeem(claims, invitation_token)
+        try:
+            principal = await self._identities.resolve(claims)
+        except AccessDenied:
+            create_pending = getattr(self._sessions, "create_pending", None)
+            if create_pending is None:
+                raise
+            token = issue_session_token()
+            await create_pending(
+                token,
+                claims,
+                min(tokens.expires_at, self._now() + timedelta(minutes=10)),
+            )
+            return PendingCallbackResult(pending_token=token)
 
         session_token = issue_session_token()
         csrf_token = issue_csrf_token()
@@ -152,6 +181,56 @@ class OidcAuthorizationFlow:
             session_token=session_token,
             csrf_token=csrf_token,
             session=session,
+        )
+
+    async def select_organization(
+        self, pending_token: str, organization_id: object
+    ) -> CallbackResult:
+        select_pending = getattr(self._sessions, "select_pending", None)
+        if select_pending is None or not pending_token:
+            raise AccessDenied("Workspace selection is unavailable")
+        session_token = issue_session_token()
+        csrf_token = issue_csrf_token()
+        session = await select_pending(
+            pending_token,
+            organization_id,
+            session_token,
+            csrf_token,
+            self._now(),
+            self._session_ttl,
+        )
+        return CallbackResult(
+            session_token=session_token, csrf_token=csrf_token, session=session
+        )
+
+    async def pending_workspaces(self, pending_token: str) -> list[dict[str, object]]:
+        workspaces = getattr(self._sessions, "pending_workspaces", None)
+        if workspaces is None or not pending_token:
+            raise AccessDenied("Pending identity unavailable")
+        return await workspaces(pending_token)
+
+    async def user_workspaces(self, session_token: str) -> list[dict[str, object]]:
+        current = await self._get_active_session(session_token)
+        workspaces = getattr(self._sessions, "user_workspaces", None)
+        if workspaces is None:
+            raise AccessDenied("Workspace listing unavailable")
+        return await workspaces(current.principal)
+
+    async def switch_organization(
+        self, session_token: str, csrf_token: str, organization_id: object
+    ) -> CallbackResult:
+        current = await self._get_active_session(session_token)
+        if not verify_csrf_token(csrf_token, current.csrf_digest):
+            raise InvalidIdentityToken("CSRF validation failed")
+        switch = getattr(self._sessions, "switch_organization", None)
+        if switch is None:
+            raise AccessDenied("Organization switching unavailable")
+        new_token, new_csrf = issue_session_token(), issue_csrf_token()
+        session = await switch(
+            current, organization_id, new_token, new_csrf, self._now()
+        )
+        return CallbackResult(
+            session_token=new_token, csrf_token=new_csrf, session=session
         )
 
     async def session_me(self, session_token: str) -> SessionRecord:
