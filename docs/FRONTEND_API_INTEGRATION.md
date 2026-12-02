@@ -27,7 +27,7 @@ The session cookie is HttpOnly. The readable `orvion_csrf` cookie supplies the v
 | Azure connections and bindings | `/azure/...` | `azure.py` |
 | Governance | `/governance/...` | `governance.py` |
 | Organization and IAM | `/identity/platform/organizations`, `/identity/organizations/{organization_id}/...`, `/identity/organizations/{organization_id}/access/...` | `identity.py`, `access.py` |
-| Security, releases, monitoring and performance | `/security/...`, `/releases/...`, `/monitoring/...`, `/performance/...` | corresponding routers in `app/api/v1/` |
+| Security, releases, monitoring and performance | `/security/...`, `/releases/{release_id}`, `/monitoring/...`, `/projects/{project_id}/performance/...` | corresponding routers in `app/api/v1/` |
 
 `app/api/v1/router.py` is the complete route inventory. Build API types from the live OpenAPI document or the source schema for the image being deployed; a local newer branch can differ from Azure DEV.
 

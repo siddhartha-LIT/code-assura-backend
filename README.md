@@ -16,7 +16,9 @@ FastAPI control plane for projects, source repositories, CI/CD pipelines, securi
 
 ## Local development
 
-See the [Windows developer runbook](docs/DEVELOPER_LOCAL_RUNBOOK.md) for the full setup, database, frontend, worker, and Azure CLI steps. A minimal backend setup is:
+See the [Windows developer runbook](docs/DEVELOPER_LOCAL_RUNBOOK.md) for backend,
+database, local worker, and browser auth setup. Match the frontend checkout and
+Azure settings separately. A minimal backend setup is:
 
 ```powershell
 Copy-Item .env.example .env
@@ -26,8 +28,10 @@ python -m alembic.config upgrade head
 python scripts/run_local.py --no-migrate
 ```
 
-Set a stable `CREDENTIAL_ENCRYPTION_KEY` in `.env` before starting. The
-`--no-migrate` option uses the explicit migration step above. Never commit
+Replace the example `POSTGRES_PASSWORD` and `CLICKHOUSE_PASSWORD` with unique
+local values, and set a stable `CREDENTIAL_ENCRYPTION_KEY` in `.env` before
+starting. The `--no-migrate` option uses the explicit migration step above.
+Never commit
 `.env`, credentials, or local database backups. The example worker provider is
 disabled; configure and run a worker separately to execute pipelines. For
 containerized API startup, use `docker compose up --build` after configuring
