@@ -23,10 +23,15 @@ Copy-Item .env.example .env
 python -m pip install -r requirements.txt
 docker compose up -d oltp-db olap-db
 python -m alembic.config upgrade head
-python scripts/run_local.py
+python scripts/run_local.py --no-migrate
 ```
 
-Set a stable `CREDENTIAL_ENCRYPTION_KEY` in `.env` before starting. Never commit `.env`, credentials, or local database backups. The example worker provider is disabled; configure and run a worker separately to execute pipelines. For containerized API startup, use `docker compose up --build` after configuring `.env`.
+Set a stable `CREDENTIAL_ENCRYPTION_KEY` in `.env` before starting. The
+`--no-migrate` option uses the explicit migration step above. Never commit
+`.env`, credentials, or local database backups. The example worker provider is
+disabled; configure and run a worker separately to execute pipelines. For
+containerized API startup, use `docker compose up --build` after configuring
+`.env`.
 
 ## Verification
 
@@ -47,6 +52,8 @@ Run tests with the project Python environment. Database integration tests requir
 - [Pipeline extension guide](docs/ADDING_PIPELINE_STAGES.md)
 - [Pipeline implementation](docs/LOCAL_PIPELINE_IMPLEMENTATION.md)
 - [Observability](docs/OBSERVABILITY.md)
-- [Frontend API reference](docs/FRONTEND_API_INTEGRATION.md) (contains historical examples)
+- [Frontend API integration](docs/FRONTEND_API_INTEGRATION.md)
 
-Dated audits, handoffs, and design plans under `docs/` record their original review dates. They are not live deployment status reports.
+The guides under `docs/` were reconciled with the 2 December 2026 source and
+Azure DEV observations. Confirm image and database revisions before treating
+source features as deployed behavior.

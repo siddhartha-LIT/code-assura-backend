@@ -1,6 +1,9 @@
 ﻿# Current backend and Azure DEV status
 
-Reviewed on 2 December 2026 against the `feature/pipeline-concurrency-safety` source branch and read-only Azure CLI output. This page describes observed source and infrastructure state; it does not certify production readiness or prove that the live images were built from this branch.
+Reviewed on 2 December 2026 against the `feature/pipeline-concurrency-safety`
+source branch and read-only Azure CLI output. This page describes observed
+source and infrastructure state; it does not certify production readiness or
+prove that the live images were built from this branch.
 
 ## Source implementation
 
@@ -25,10 +28,21 @@ for both apps at inspection time; a request would need to start a replica. The
 backend ingress is internal; the frontend has an external FQDN. These queries
 did not perform an HTTP health check or verify authentication settings, database
 migration state, worker status, production deployment, or a Git commit-to-image
-mapping. The latest source commit may be newer than these images.
+mapping. The latest source commit may be newer than these images. The same
+resource group has a `cj-codeassura-migration-dev` Container Apps Job, but
+its existence does not establish the current database revision. The queried
+resource group had no CodeAssura pipeline runner Job.
 
 ## Documentation use
 
-Use this page and the source code for current backend and Azure DEV facts. The following documents are dated records and must retain their original findings: `CURRENT_STATE_AND_TEAM_SETUP.md`, `SDLC_AI_PRODUCTION_HANDOVER.md`, `PHASE5_AUTH_ROLLOUT_READINESS.md`, `AZURE_RUNNER_PHASE4_READINESS.md`, `CD_ENVIRONMENT_AUDIT.md`, `DEVGOVOPS_GAP_ANALYSIS.md`, `DEVGOVOPS_HANDOFF.md`, `POST_PHASE4_DEVGOVOPS_ARCHITECTURE_GAP_AUDIT.md`, `AUTH_PHASE1_SCHEMA_DESIGN.md`, `ENTERPRISE_IAM_ARCHITECTURE_PLAN.md`, and `design/*`. They are useful for history, not current verification.
-
-Operational guides such as `DEVELOPER_LOCAL_RUNBOOK.md`, `PHASE2_BACKUP_RESTORE.md`, `PHASE2_LEGACY_OWNERSHIP.md`, `IAM_PLATFORM_BOOTSTRAP.md`, `OBSERVABILITY.md`, and the runner prerequisites describe specific procedures or proposed controls. Check their environment prerequisites and the source before execution. The frontend API integration guide includes older unauthenticated examples; use the live OpenAPI contract and session/CSRF requirements for current clients.
+All Markdown guides in this repository have been reconciled to the source and
+the Azure observations above for developer sharing. Start with
+[README](../README.md), [architecture](architecture.md),
+[local setup](DEVELOPER_LOCAL_RUNBOOK.md),
+[frontend API integration](FRONTEND_API_INTEGRATION.md),
+[pipeline implementation](LOCAL_PIPELINE_IMPLEMENTATION.md),
+[auth rollout](PHASE5_AUTH_ROLLOUT_READINESS.md),
+[CD environment status](CD_ENVIRONMENT_AUDIT.md), and
+[production handover](SDLC_AI_PRODUCTION_HANDOVER.md). The original dated
+audits and design proposals remain available in Git history; the current
+working-tree files state what source and Azure evidence establish today.

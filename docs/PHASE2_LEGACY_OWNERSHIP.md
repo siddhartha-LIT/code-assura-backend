@@ -1,17 +1,11 @@
-# Phase 2 legacy ownership review
+﻿# Legacy project ownership review
 
-No legacy project is assigned automatically. Migration `2d7f9a4c6b81` only adds
-the nullable ownership key and identity tables.
+Reviewed against the current identity model and `scripts/inventory_legacy_project_ownership.py` on 2 December 2026. Migration `2d7f9a4c6b81` introduced a nullable project organization key; newer IAM migrations exist. This repository does **not** establish the current ownership counts of Azure DEV or another database.
 
-1. Apply the reviewed migration in a controlled environment.
-2. Run `python scripts/inventory_legacy_project_ownership.py` with read-only DB
-   credentials and retain its project/pipeline/run counts as the review input.
-3. Have an authorized administrator map every project ID to a verified
-   organization. Quarantine ambiguous projects; never infer ownership from names,
-   repositories, emails, or the frontend account selector.
-4. Backfill only reviewed project mappings in a separate Phase 3 migration or
-   controlled administrative job. Descendant ownership remains inherited through
-   project -> pipeline -> run -> logs/artifacts, including future QAOps access.
-5. Validate zero unowned projects, tenant-safe join counts, worker identities, and
-   cross-tenant denial tests before making `projects.organization_id` non-null or
-   enabling authorization enforcement.
+1. Identify the target database and image revision; take a recoverable backup and use read-only credentials for inventory.
+2. Run `python scripts/inventory_legacy_project_ownership.py` and retain the project/pipeline/run counts and ambiguous cases.
+3. Have an authorized administrator map each legacy project ID to a verified organization. Do not infer ownership from names, repositories, email or frontend selection.
+4. Backfill only approved mappings through a reviewed migration or administrative job. Validate tenant-safe joins through project → pipeline → run → logs/artifacts and cross-tenant denial.
+5. Check for unowned projects and access before enabling or broadening authentication. An unowned legacy project must not silently become visible to another tenant.
+
+The prior 18 October 2026 inventory is not a current database fact. See [auth rollout readiness](PHASE5_AUTH_ROLLOUT_READINESS.md) and [current status](CURRENT_STATUS.md).

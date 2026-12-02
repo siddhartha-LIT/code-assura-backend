@@ -1,36 +1,16 @@
-# Pipelines module
+﻿# Pipelines module
 
-The CI/CD control plane: projects, pipelines, pipeline components (language,
-framework, runtime version, database, migration tool), versioned pipeline
-configurations, runs and step execution.
+Reviewed 2 December 2026. This module covers projects, components, immutable pipeline configurations, resolved definitions, runs, stage/step execution and logs. The source of truth is PostgreSQL `oltp`; the API is protected by an authenticated organization principal and resource permissions.
 
-- Postgres schema: `oltp`
-- Swagger UI: http://localhost:8000/docs
+| Area | Main source |
+| --- | --- |
+| Projects and pipelines | `app/api/v1/projects.py`, `app/api/v1/pipelines.py` |
+| Components and profile configuration | `app/api/v1/ci_pipeline.py` |
+| Runs, retries and cursor logs | `app/api/v1/runs.py`, `app/services/pipeline_run_service.py` |
+| Durable queue and worker | `app/services/execution_queue_service.py`, `scripts/run_execution_worker.py` |
+| Backend-owned templates | `app/templates/python-pipeline.yaml`, `app/templates/react-pipeline.yaml` |
+| Project release/delivery | `app/api/v1/project_delivery.py`, `app/services/project_delivery_service.py` |
 
-## Endpoints (`/api/v1`)
+`POST /api/v1/pipelines/{pipeline_id}/local-runs` creates an executable run after capability and eligibility checks, then enqueues a durable job. Existing runs keep their resolved definition. Poll `/api/v1/runs/{run_id}` and cursor logs; do not hard-code stage counts or synthesize a Build-only placeholder. The default example worker provider is disabled, so execution needs explicit worker setup.
 
-| Area | Router |
-|---|---|
-| Projects | `app/api/v1/projects.py` |
-| Pipelines, config versions, resolved definitions | `app/api/v1/pipelines.py` |
-| Pipeline components | `app/api/v1/ci_pipeline.py` |
-| Runs, stage runs, step runs | `app/api/v1/runs.py` |
-
-The full request/response contract is in
-[FRONTEND_API_INTEGRATION.md](FRONTEND_API_INTEGRATION.md).
-
-## Code
-
-| Layer | Files |
-|---|---|
-| models | `project.py`, `pipeline.py`, `component.py`, `run.py` |
-| schemas | `projects.py`, `pipelines.py`, `ci_pipeline.py`, `runs.py`, `common.py`, `mappers.py` |
-| crud | `crud_project.py`, `crud_pipeline.py`, `crud_component.py`, `crud_run.py` |
-| services | `project_service.py`, `pipeline_service.py`, `component_service.py`, `pipeline_config_service.py`, `pipeline_run_service.py`, `resolvers.py`, `execution/` |
-| domain | `domain/projects`, `domain/pipelines`, `domain/runs` (state machine) |
-
-## Test
-
-```bash
-python -m pytest tests/task2 tests/task3 tests/task4 tests/unit/domain
-```
+Use [pipeline implementation](LOCAL_PIPELINE_IMPLEMENTATION.md), [stage extension guide](ADDING_PIPELINE_STAGES.md), and [frontend API integration](FRONTEND_API_INTEGRATION.md). The CodeAssura Azure DEV app deployment does not verify a pipeline run or worker; see [current status](CURRENT_STATUS.md).

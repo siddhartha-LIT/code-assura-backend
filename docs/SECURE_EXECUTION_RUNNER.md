@@ -1,34 +1,9 @@
-# Secure execution runner prerequisites
+﻿# Secure execution runner requirements
 
-> **Source and deployment scope (2 December 2026):**
-> `EXECUTION_RUNNER_PROVIDER` also defaults to `DISABLED` in `.env.example`.
-> CodeAssura backend/frontend Azure DEV deployment does not verify a live
-> isolated pipeline runner. See [current status](CURRENT_STATUS.md).
+Reviewed against source and Azure inventory on 2 December 2026. `EXECUTION_RUNNER_PROVIDER=DISABLED` is the example default. The backend has durable queue and `LOCAL_DOCKER`/Azure provider code, but the queried CodeAssura DEV resource group had no pipeline runner Job; API deployment does not establish active pipeline execution.
 
-The durable queue is the control plane. `ExistingEngineRunner` is a compatibility
-adapter and is not a tenant-isolation boundary. Worker startup therefore defaults
-to `EXECUTION_RUNNER_MODE=disabled`; there is no automatic host fallback.
+The queue is the control plane. A worker must present the correct organization and token/identity, advertise required capabilities, claim a job with lease/fencing, heartbeat during work, and persist terminal state. `ExistingEngineRunner` is a compatibility adapter; it is not by itself a tenant-isolation proof. `EXECUTION_RUNNER_MODE=disabled` is the example default, and legacy host mode requires explicit unsafe opt-in for diagnostics only.
 
-A production `isolated` adapter must provide, and attest before accepting a job:
+A production isolated runner must verify a tenant/job-dedicated ephemeral workspace, non-root execution, dropped privileges, bounded CPU/memory/process/time/storage, deny-by-default network, short-lived scoped secrets, cancellation of the process tree, immutable input/output digests, cleanup evidence, and fencing against stale claims. External writes need provider-side idempotency and target allowlists. Docker socket access in the API is not an acceptable tenant boundary.
 
-- a tenant/job-dedicated ephemeral sandbox and workspace;
-- non-root execution, read-only base filesystem, dropped capabilities and no
-  privileged mode or host Docker socket;
-- enforced CPU, memory, process, storage and wall-clock limits;
-- deny-by-default network policy with explicit destination allowlists;
-- short-lived, job-scoped secret delivery without returning secrets in logs;
-- cancellation that terminates the complete process/container tree within a
-  bounded grace period;
-- immutable input image and output artifact digest verification;
-- workspace/container cleanup and auditable completion evidence;
-- fencing with the queue claim attempt so stale workers cannot publish results.
-
-Until that adapter is configured, unsafe build/scan requests fail closed. The
-legacy host mode requires both `EXECUTION_RUNNER_MODE=legacy_host` and
-`ALLOW_UNSAFE_LEGACY_HOST_EXECUTION=true`; it is for compatibility diagnostics
-only and is not approved for tenant workloads. Docker socket requests are denied
-even in that mode.
-
-Cancellation prevents further cooperative work, but already completed external
-side effects cannot be rolled back automatically. Such actions require their own
-idempotency keys and provider-side fencing.
+For a local worker, see [local developer runbook](DEVELOPER_LOCAL_RUNBOOK.md). For an Azure pilot, see [runner readiness](AZURE_RUNNER_PHASE4_READINESS.md) and [Azure prerequisites](AZURE_ISOLATED_RUNNER_PREREQUISITES.md). Validate claim/retry/cancel, two-tenant denial, secret redaction and artifact integrity before treating a provider as ready. Source code, Azure app deployment and a live isolated worker are separate facts.

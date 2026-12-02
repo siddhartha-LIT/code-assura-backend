@@ -1,38 +1,14 @@
-# Repositories module (Git integration)
+﻿# Repositories module
 
-PAT credentials (encrypted with Fernet) and repository connections validated
-against GitHub / Bitbucket. Credentials and repositories belong to a pipeline.
+Reviewed 2 December 2026. This module stores organization-scoped Git credentials and repository connections in PostgreSQL `scm`, validates GitHub/Bitbucket access, and supplies the exact source commit for pipeline runs. PATs are encrypted using `CREDENTIAL_ENCRYPTION_KEY`; API responses do not return plaintext secrets. Keep the key stable and backed up separately.
 
-- Postgres schema: `scm`
-- Needs `CREDENTIAL_ENCRYPTION_KEY` in `.env`. Keep it stable and backed up:
-  losing it makes stored credentials undecryptable.
+| API path under `/api/v1` | Purpose |
+| --- | --- |
+| `/pipelines/{pipeline_id}/repository-credentials` | Create/list encrypted credentials |
+| `/pipelines/{pipeline_id}/repositories` | Create/list validated connections |
+| `/repositories/{repository_id}` | Read a connected repository |
+| `/repositories/{repository_id}/branches` | List provider branches |
 
-## Endpoints (`/api/v1`)
+`app/api/v1/repositories.py` requires an authorized pipeline and an active organization principal. The main service is `app/services/repository_service.py`; provider adapters are under `app/services/integrations/`. A run resolves and records an exact SHA before checkout, and the worker verifies that checkout. Frontend forms must never store PATs in local storage or send them in pipeline YAML.
 
-| Method | Path |
-|---|---|
-| POST / GET | `/pipelines/{pipeline_id}/repository-credentials` |
-| POST / GET | `/pipelines/{pipeline_id}/repositories` |
-| GET | `/repositories/{repository_id}` |
-
-Responses never include the PAT or a secret username. Errors use the shared
-`{"error": {"code", "message"}}` envelope. A missing encryption key or an
-unreachable Git provider returns `503`.
-
-## Code
-
-| Layer | Files |
-|---|---|
-| api | `app/api/v1/repositories.py` |
-| models | `app/models/repository.py` |
-| schemas | `app/schemas/repository.py` |
-| crud | `app/crud/crud_repository.py` |
-| services | `app/services/repository_service.py`, `app/services/integrations/git_providers.py` |
-| core | `app/core/security.py` (PAT encryption) |
-| domain | `app/domain/repositories/models.py` |
-
-## Test
-
-```bash
-python -m pytest tests/repositories tests/unit/test_git_providers.py
-```
+For payloads and error schemas, use the matching backend's OpenAPI document and `app/schemas/repository.py`. See [frontend API integration](FRONTEND_API_INTEGRATION.md) and [current status](CURRENT_STATUS.md); deployed Azure DEV image-to-source mapping was not verified in the review.
