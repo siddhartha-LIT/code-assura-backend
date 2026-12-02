@@ -33,7 +33,7 @@ The example provider is `DISABLED`; API startup alone cannot execute queued runs
 
 ## Browser authentication
 
-`.env.example` defaults `AUTH_ENABLED=false`. To test OIDC, supply the approved issuer, client, secret and exact callback URI, configure CORS/frontend origins, and use secure cookies except for explicitly allowed local HTTP. Authenticated API requests carry the session cookie; unsafe methods also send `X-CSRF-Token` from the `orvion_csrf` cookie. Apply the identity migrations before enabling invitations, scoped access or shared throttling. Demo auth is off by default and prohibited in production configuration. See [auth schema](AUTH_PHASE1_SCHEMA_DESIGN.md) and [rollout readiness](PHASE5_AUTH_ROLLOUT_READINESS.md).
+`.env.example` defaults `AUTH_ENABLED=false`. To test OIDC, supply the approved issuer, client, secret and exact callback URI, configure CORS/frontend origins, and use secure cookies except for explicitly allowed local HTTP. Authenticated API requests carry the session cookie; unsafe methods also send `X-CSRF-Token` from the `orvion_csrf` cookie. Apply the identity migrations before enabling invitations, scoped access or shared throttling. Demo auth is off by default and prohibited in production configuration. See [IAM implementation](ENTERPRISE_IAM_ARCHITECTURE_PLAN.md) and [rollout readiness](PHASE5_AUTH_ROLLOUT_READINESS.md).
 
 ## Validation
 

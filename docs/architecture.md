@@ -41,4 +41,7 @@ Pipeline definitions are backend-owned (`app/templates/python-pipeline.yaml` and
 | `scripts/` | Local and operator tools |
 | `tests/` | Unit, integration, and contract checks |
 
-For domain-specific details, see [pipelines](pipelines_module.md), [repositories](repositories_module.md), and the [frontend API reference](FRONTEND_API_INTEGRATION.md). The API reference includes earlier unauthenticated examples; use live OpenAPI and the session/CSRF contract when building current clients.
+For domain-specific details, see the [pipeline implementation](LOCAL_PIPELINE_IMPLEMENTATION.md),
+[frontend API integration](FRONTEND_API_INTEGRATION.md), and
+[IAM implementation](ENTERPRISE_IAM_ARCHITECTURE_PLAN.md). Use live OpenAPI
+from the matching backend image and the session/CSRF contract for clients.

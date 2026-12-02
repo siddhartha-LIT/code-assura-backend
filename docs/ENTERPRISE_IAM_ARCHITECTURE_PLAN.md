@@ -15,6 +15,12 @@ Reviewed against backend source on 2 December 2026. This file supersedes the ori
 
 The corresponding migrations are additive and end at source head `b8f3c6d1a724` at this review. Code presence does not prove that they were applied in Azure DEV or that the frontend uses every route.
 
+`app/models/identity.py` defines organizations, users, memberships, teams,
+role definitions, grants, invitations, active and pending sessions, identity
+claims, OIDC authorization requests, throttle buckets, demo credentials,
+service principals, and audit events in the `identity` schema. Projects carry
+their organization owner in `oltp`.
+
 ## Access rules
 
 An authenticated principal is bound to an active organization membership. API dependencies check tenant ownership and permissions. Component and environment grants are additional scopes for applicable actions. Platform administrator authority is distinct from customer project access. Invitation tokens are single-use and expire; email alone does not grant membership. Unsafe browser requests need a CSRF token.

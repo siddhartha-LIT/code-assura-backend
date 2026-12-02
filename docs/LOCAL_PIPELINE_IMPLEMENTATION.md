@@ -12,6 +12,12 @@ The templates are `app/templates/python-pipeline.yaml` and `react-pipeline.yaml`
 
 Execution state, run/stage/step timestamps, logs and outputs are persisted. The cursor log API is `GET /api/v1/runs/{run_id}/logs`; it checks authorization and optional step ownership. Registry publication must produce an immutable digest; missing output is not fabricated. Project release bundles and deployment records connect digest, source commit, security/test evidence, environment binding, approvals and promotion gates. See [CD environment status](CD_ENVIRONMENT_AUDIT.md) for which runtime claims have actually been checked.
 
+Log entries use stable IDs and run/step sequence numbers in append-only
+`oltp.step_log_entries`. Consumers advance by `next_sequence` and continue
+while `has_more` is true. Redaction occurs before persistence and again when
+formatting API responses. Use an isolated database to test concurrent writers,
+cursor order, retries, and tenant/step denial.
+
 ## Developer verification
 
 1. Confirm the source/database revision and worker provider, heartbeat, tenant binding and capability readiness.

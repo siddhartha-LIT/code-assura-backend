@@ -15,4 +15,7 @@ The backend includes Azure runner adapter and binding/readiness code in `app/ser
 3. Use the read-only readiness API and inspect each result. It must not mark untested network, artifact write, image behavior, or retention controls as verified.
 4. Enable execution only after reviewed configuration and run a bounded test that checks claim fencing, logs, cancellation, cleanup and tenant isolation.
 
-See [Azure runner prerequisites](AZURE_ISOLATED_RUNNER_PREREQUISITES.md), [secure execution runner](SECURE_EXECUTION_RUNNER.md), and [current Azure DEV status](CURRENT_STATUS.md). The migration `c5a91e7d4f20` exists in source; check the actual database revision before relying on binding tables.
+See [secure execution runner](SECURE_EXECUTION_RUNNER.md) and
+[current Azure DEV status](CURRENT_STATUS.md). The migration `c5a91e7d4f20`
+exists in source; check the actual database revision before relying on binding
+tables.
