@@ -101,7 +101,7 @@ DevSecOps-Backend/
 For the complete Windows workstation setup—including exact prerequisites,
 databases, OIDC/Azure configuration, frontend, durable pipeline worker, daily
 restart procedure, verification, and troubleshooting—see
-[`DEVELOPER_LOCAL_RUNBOOK.md`](DEVELOPER_LOCAL_RUNBOOK.md).
+[`DEVELOPER_LOCAL_RUNBOOK.md`](docs/DEVELOPER_LOCAL_RUNBOOK.md).
 
 Create `.env` from `.env.example` and set a stable Fernet key:
 
